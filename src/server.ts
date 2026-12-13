@@ -12,16 +12,32 @@ import { registerRandomNoteTool } from "./tools/randomNote.js";
 import { registerSearchNotesTool } from "./tools/searchNotes.js";
 import { registerSyncNotesTool } from "./tools/syncNotes.js";
 import { packageInfo } from "./packageInfo.js";
+import type { FlomoReadClient, FlomoWriteClient } from "./types/flomo.js";
 
-export function createFlomoMcpServer(config: EnvConfig): McpServer {
+/** The flomo clients behind the tools. The read client holds the Session Sync Cache. */
+export interface FlomoClients {
+  readClient: FlomoReadClient;
+  writeClient: FlomoWriteClient;
+}
+
+export function createFlomoClients(config: EnvConfig): FlomoClients {
+  const httpClient = new FlomoHttpClient(config);
+  const readClient = new BearerFlomoReadClient(config, httpClient);
+  const writeClient = new BearerFlomoWriteClient(config, httpClient, (memo) => readClient.recordCreated(memo));
+  return { readClient, writeClient };
+}
+
+/**
+ * Creates an MCP server with all flomo tools. Pass the same `clients` to several servers to let
+ * them share one Session Sync Cache, for example one server per HTTP session.
+ */
+export function createFlomoMcpServer(config: EnvConfig, clients: FlomoClients = createFlomoClients(config)): McpServer {
   const server = new McpServer({
     name: packageInfo.name,
     version: packageInfo.version,
   });
 
-  const httpClient = new FlomoHttpClient(config);
-  const readClient = new BearerFlomoReadClient(config, httpClient);
-  const writeClient = new BearerFlomoWriteClient(config, httpClient, (memo) => readClient.recordCreated(memo));
+  const { readClient, writeClient } = clients;
 
   server.registerTool(
     "ping",

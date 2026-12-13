@@ -6,6 +6,10 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+### Added
+
+- Library entry point: `import { createFlomoMcpServer, createFlomoClients, loadEnv } from "flomo-web-mcp"` lets another program host the same tools, for example over HTTP. `createFlomoMcpServer(config, clients)` accepts shared clients so several servers can use one Session Sync Cache. Type declarations are included. The `flomo-web-mcp` stdio command is unchanged.
+
 ## 0.2.1
 
 ### Deprecated
