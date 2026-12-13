@@ -1,4 +1,3 @@
-import { config as loadDotenv } from "dotenv";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
@@ -40,13 +39,13 @@ const EnvSchema = z.object({
   FLOMO_REQUEST_TIMEOUT_MS: z.string().optional(),
 });
 
-// stdout carries JSON-RPC. dotenv 17.0 logged to stdout and later versions log to stderr by
-// default, so load .env quietly.
-loadDotenv({ quiet: true });
-
 const defaultDeviceId = randomUUID();
 
-export function loadEnv(env: NodeJS.ProcessEnv = process.env): EnvConfig {
+/**
+ * Reads the configuration from environment variables. It does not load a `.env` file: the stdio
+ * command does that before calling it, and a library host decides for itself.
+ */
+export function loadEnv(env: Record<string, string | undefined> = process.env): EnvConfig {
   const parsed = EnvSchema.parse(env);
   const logLevel = LogLevelSchema.safeParse(parsed.LOG_LEVEL);
   const timezone = parsed.FLOMO_TIMEZONE?.trim() || "Asia/Shanghai";

@@ -376,6 +376,43 @@ describe("BearerFlomoReadClient", () => {
     expect(calls).toBe(2);
   });
 
+  it("runs a sync with other options after the one in flight, starting from its cache", async () => {
+    const cursors: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const httpClient = {
+      async requestJson(endpoint: string): Promise<unknown> {
+        const query = new URL(`https://example.test${endpoint}`).searchParams;
+        cursors.push(`${query.get("latest_updated_at")}/${query.get("latest_slug")}`);
+        if (cursors.length === 1) {
+          await gate;
+          return {
+            code: 0,
+            data: [
+              { slug: "a", content: "A", updated_at: 100 },
+              { slug: "b", content: "B", updated_at: 200 },
+            ],
+          };
+        }
+        return { code: 0, data: [] };
+      },
+    } as unknown as FlomoHttpClient;
+    const client = new BearerFlomoReadClient(makeConfig(), httpClient);
+
+    const full = client.syncAll();
+    const partial = client.syncAll({ maxPages: 1 });
+    await Promise.resolve();
+    expect(cursors).toEqual(["0/"]);
+    release();
+
+    await expect(full).resolves.toMatchObject({ mode: "full", totalCached: 2 });
+    await expect(partial).resolves.toMatchObject({ mode: "incremental", totalCached: 2 });
+    expect(cursors).toEqual(["0/", "200/b"]);
+    expect(client.getSyncStatus()).toMatchObject({ totalCached: 2, complete: true });
+  });
+
   it("syncs incrementally from the previous high-water cursor and merges updates and deletions", async () => {
     const cursors: string[] = [];
     let round = 1;

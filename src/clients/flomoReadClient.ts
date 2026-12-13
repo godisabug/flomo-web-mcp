@@ -81,7 +81,12 @@ export class BearerFlomoReadClient implements FlomoReadClient {
       return this.syncInFlight.promise;
     }
 
-    const promise = this.runSync(pageSize, maxPages, full).finally(() => {
+    // A sync with other options waits for the one in flight, so it starts from the cache that one
+    // leaves instead of racing it and overwriting a fuller cache with a partial one. This matters
+    // when several MCP servers share one client.
+    const previous = this.syncInFlight?.promise;
+    const run = () => this.runSync(pageSize, maxPages, full);
+    const promise = (previous ? previous.then(run, run) : run()).finally(() => {
       if (this.syncInFlight?.promise === promise) {
         this.syncInFlight = undefined;
       }
