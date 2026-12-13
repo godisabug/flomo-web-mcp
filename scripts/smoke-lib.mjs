@@ -11,9 +11,16 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 // Importing the library must not load a .env file from the host's working directory.
 const workDir = mkdtempSync(join(tmpdir(), "flomo-web-mcp-lib-smoke-"));
 writeFileSync(join(workDir, ".env"), "FLOMO_LIB_SMOKE_SENTINEL=loaded\n");
+const originalDir = process.cwd();
 process.chdir(workDir);
-const lib = await import(pkg.name);
-rmSync(workDir, { recursive: true, force: true });
+let lib;
+try {
+  lib = await import(pkg.name);
+} finally {
+  // Leave the directory before deleting it: Windows can't delete a process's working directory.
+  process.chdir(originalDir);
+  rmSync(workDir, { recursive: true, force: true });
+}
 if (process.env.FLOMO_LIB_SMOKE_SENTINEL !== undefined) {
   throw new Error("Importing the library loaded a .env file.");
 }

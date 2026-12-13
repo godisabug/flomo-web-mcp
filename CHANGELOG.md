@@ -15,6 +15,10 @@ This project follows short Conventional Commit style summaries in Git history.
 
 - Importing the package no longer loads a `.env` file; the `flomo-web-mcp` command still loads it at startup, as before. `loadEnv` takes a plain `Record<string, string | undefined>`, so the public types don't need `@types/node`.
 
+### Fixed
+
+- `sync_notes` calls with different options no longer run at the same time: a later one waits for the one in flight and starts from its cache, so a partial sync can't overwrite a fuller cache.
+
 ## 0.2.1
 
 ### Deprecated
