@@ -9,7 +9,7 @@ This project follows short Conventional Commit style summaries in Git history.
 ### Added
 
 - Library entry point: `import { createFlomoMcpServer, createFlomoClients, loadEnv } from "flomo-web-mcp"` lets another program host the same tools, for example over HTTP. `createFlomoMcpServer(config, clients)` accepts shared clients so several servers can use one Session Sync Cache. Type declarations are included. The `flomo-web-mcp` stdio command is unchanged.
-- The package builds itself on install from a Git URL (a new `prepare` script; production-only installs skip it, and `prepack` still builds for `npm pack` and `npm publish`), so a dependent project can pin a commit before a release is published.
+- The package builds itself on install from a Git URL (a new `prepare` script; it skips when TypeScript isn't installed, and `prepack` still builds for `npm pack` and `npm publish`), so a dependent project can pin a commit before a release is published.
 
 ### Changed
 
