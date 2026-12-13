@@ -1,21 +1,25 @@
 // npm runs `prepare` on a plain install, on install from a Git URL, and before `npm pack` and
-// `npm publish`. Build in all of those, except a production-only install (`--omit=dev`), where
-// TypeScript is missing: skip there instead of deleting dist/ and failing.
+// `npm publish`. It builds dist/ for the installs, so the package works when installed from Git.
+// - npm pack / npm publish: `prepack` builds (Yarn Classic runs only `prepack`), so skip here.
+// - Production-only installs (`--omit=dev`, NODE_ENV=production): TypeScript isn't installed, so
+//   skip instead of deleting dist/ and failing.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 
-// Look in this package's own node_modules only: a TypeScript further up the tree is not ours.
-if (!existsSync(new URL("../node_modules/typescript/package.json", import.meta.url))) {
-  // npm pack and npm publish must not produce a package without dist/.
-  if (process.env.npm_command === "pack" || process.env.npm_command === "publish") {
-    console.error("prepare: TypeScript is not installed, so the package can't be built. Run npm ci first.");
-    process.exit(1);
-  }
-  console.error("prepare: TypeScript is not installed (production-only install), so the build is skipped.");
+const env = process.env;
+if (env.npm_command === "pack" || env.npm_command === "publish") {
   process.exit(0);
 }
 
-const npmCli = process.env.npm_execpath;
+const omitsDev =
+  (env.npm_config_omit ?? "").split(/[\s,]+/).includes("dev") ||
+  env.NODE_ENV === "production" ||
+  env.npm_config_production === "true";
+if (omitsDev && !(env.npm_config_include ?? "").split(/[\s,]+/).includes("dev")) {
+  console.error("prepare: production-only install, so the build is skipped.");
+  process.exit(0);
+}
+
+const npmCli = env.npm_execpath;
 const result = npmCli
   ? spawnSync(process.execPath, [npmCli, "run", "build"], { stdio: "inherit" })
   : spawnSync("npm", ["run", "build"], { stdio: "inherit", shell: true });
