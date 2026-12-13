@@ -1,11 +1,22 @@
 // Imports the built package by its own name, the way another project would, and checks that the
 // library entry point serves the same tools as the stdio command.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+// Importing the library must not load a .env file from the host's working directory.
+const workDir = mkdtempSync(join(tmpdir(), "flomo-web-mcp-lib-smoke-"));
+writeFileSync(join(workDir, ".env"), "FLOMO_LIB_SMOKE_SENTINEL=loaded\n");
+process.chdir(workDir);
 const lib = await import(pkg.name);
+rmSync(workDir, { recursive: true, force: true });
+if (process.env.FLOMO_LIB_SMOKE_SENTINEL !== undefined) {
+  throw new Error("Importing the library loaded a .env file.");
+}
 
 for (const name of ["createFlomoMcpServer", "createFlomoClients", "loadEnv"]) {
   if (typeof lib[name] !== "function") {

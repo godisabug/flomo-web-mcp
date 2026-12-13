@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { config as loadDotenv } from "dotenv";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createFlomoMcpServer } from "./server.js";
 import { loadEnv } from "./config/env.js";
@@ -7,6 +8,9 @@ import { createLogger } from "./utils/logger.js";
 import { isNodeVersionDeprecated, NEXT_MINIMUM_NODE_VERSION } from "./utils/nodeSupport.js";
 
 async function main(): Promise<void> {
+  // stdout carries JSON-RPC. dotenv 17.0 logged to stdout and later versions log to stderr by
+  // default, so load .env quietly.
+  loadDotenv({ quiet: true });
   const config = loadEnv();
   const logger = createLogger(config.logLevel);
   const server = createFlomoMcpServer(config);
