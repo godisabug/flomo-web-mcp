@@ -22,27 +22,38 @@ const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
 if (!existsSync(join(packageDir, "src"))) {
   process.exit(0);
 }
-const missing = ["typescript", "@types/node"].filter((name) => !isInstalled(packageDir, name));
+const typescriptDir = findInstalled(packageDir, "typescript");
+const missing = [
+  ...(typescriptDir ? [] : ["typescript"]),
+  ...(findInstalled(packageDir, "@types/node") ? [] : ["@types/node"]),
+];
 if (missing.length > 0) {
   console.error(`prepare: ${missing.join(" and ")} not installed (production-only install), so the build is skipped.`);
   process.exit(0);
 }
 
-const npmCli = env.npm_execpath;
-const result = npmCli
-  ? spawnSync(process.execPath, [npmCli, "run", "build"], { stdio: "inherit" })
-  : spawnSync("npm", ["run", "build"], { stdio: "inherit", shell: true });
-process.exit(result.status ?? 1);
+// Same steps as `npm run build`, but calls the compiler by its path, so the build doesn't need
+// node_modules/.bin (missing under --no-bin-links).
+for (const args of [
+  [join(packageDir, "scripts", "clean-dist.mjs")],
+  [join(typescriptDir, "bin", "tsc"), "-p", "tsconfig.json"],
+]) {
+  const result = spawnSync(process.execPath, args, { cwd: packageDir, stdio: "inherit" });
+  if (result.status !== 0) {
+    process.exit(result.status ?? 1);
+  }
+}
 
 // Looks in node_modules of this package and its parent directories, as Node's resolution does
 // (so a package hoisted to a workspace root counts), but not in global folders.
-function isInstalled(packageDir, name) {
+function findInstalled(packageDir, name) {
   for (let dir = packageDir; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "node_modules", name, "package.json"))) {
-      return true;
+    const candidate = join(dir, "node_modules", name);
+    if (existsSync(join(candidate, "package.json"))) {
+      return candidate;
     }
     if (dirname(dir) === dir) {
-      return false;
+      return undefined;
     }
   }
 }
