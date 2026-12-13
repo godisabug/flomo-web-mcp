@@ -48,7 +48,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
     "smoke:stdio": "node scripts/smoke-stdio.mjs",
-    "prepack": "npm run build",
+    "prepare": "npm run build",
     "audit:prod": "npm audit --omit=dev --audit-level=moderate",
     "audit:all": "npm audit --audit-level=moderate",
     "prepublishOnly": "npm run audit:prod",
