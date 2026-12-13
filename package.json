@@ -33,6 +33,7 @@
   },
   "files": [
     "dist",
+    "scripts/prepare.mjs",
     ".env.example",
     "README.md",
     "README.en.md",
