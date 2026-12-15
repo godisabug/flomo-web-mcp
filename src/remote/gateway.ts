@@ -5,7 +5,11 @@
 // - Outbound: an HTTPS proxy (CONNECT only) that lets the connector reach the hosts in
 //   GATEWAY_ALLOW_HOSTS on port 443 and nothing else. It resolves names itself and
 //   refuses any that resolve to a private, loopback, link-local or shared address, so
-//   the allowlist can't be used to reach this host, the LAN or the tailnet.
+//   the allowlist can't be used to reach this host, the LAN or the tailnet. It also reads the
+//   name the connector asks for in its TLS hello (SNI) and closes the tunnel unless it is the
+//   CONNECT host, so another site on the same IP can't be reached by naming it there. It can't see
+//   inside TLS, so a site on the same IP that serves any Host header (domain fronting) is the
+//   remaining gap.
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { BlockList, connect, createServer as createTcpServer, isIP, type Server as TcpServer, type Socket } from "node:net";
@@ -13,6 +17,8 @@ import { pathToFileURL } from "node:url";
 
 const IDLE_TIMEOUT_MS = 5 * 60_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+/** Longest TLS record (2^14 bytes plus header); a client hello that needs more is refused. */
+const MAX_HELLO_BYTES = 5 + 16_384 + 256;
 
 export interface GatewayOptions {
   /** Exact host names the connector may reach, lower case. */
@@ -112,10 +118,27 @@ export function createGateway(options: GatewayOptions): { proxy: HttpServer; rel
               upstream.destroy();
               return;
             }
-            if (head.length > 0) upstream.write(head);
+            upstream.on("error", () => client.destroy());
+            upstream.on("close", () => client.destroy());
             client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-            join(client, upstream);
-            log({ event: "allowed", target: req.url });
+            readClientHello(client, head).then(
+              ({ bytes, serverName }) => {
+                if (serverName !== target.host) {
+                  log({ event: "denied", target: req.url, reason: "TLS server name does not match", serverName });
+                  client.destroy();
+                  upstream.destroy();
+                  return;
+                }
+                upstream.write(bytes);
+                join(client, upstream);
+                log({ event: "allowed", target: req.url });
+              },
+              (error: Error) => {
+                log({ event: "denied", target: req.url, reason: error.message });
+                client.destroy();
+                upstream.destroy();
+              },
+            );
           },
           () => {
             log({ event: "failed", target: req.url, reason: "no address reachable" });
@@ -164,6 +187,90 @@ function connectAny(addresses: string[], port: number): Promise<Socket> {
     };
     attempt(0);
   });
+}
+
+/**
+ * Reads the client's first TLS record (with any bytes that came with the CONNECT) and returns it
+ * unchanged, with the server name it asks for. Rejects anything that isn't a TLS client hello.
+ */
+function readClientHello(client: Socket, head: Buffer): Promise<{ bytes: Buffer; serverName: string | undefined }> {
+  return new Promise((resolve, reject) => {
+    let bytes = head;
+    const finish = (error?: Error) => {
+      client.off("data", onData);
+      client.off("close", onClose);
+      client.setTimeout(0);
+      // Hold further bytes until the tunnel is joined (or closed).
+      client.pause();
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve({ bytes, serverName: helloServerName(bytes) });
+    };
+    const check = () => {
+      const state = helloState(bytes);
+      if (state === "complete") finish();
+      else if (state === "invalid") finish(new Error("not a TLS client hello"));
+    };
+    const onData = (chunk: Buffer) => {
+      bytes = Buffer.concat([bytes, chunk]);
+      check();
+    };
+    const onClose = () => finish(new Error("closed before the TLS client hello"));
+    client.on("data", onData);
+    client.on("close", onClose);
+    client.setTimeout(CONNECT_TIMEOUT_MS, () => finish(new Error("no TLS client hello in time")));
+    check();
+  });
+}
+
+/** Whether `bytes` starts with a whole TLS handshake record holding a whole client hello. */
+function helloState(bytes: Buffer): "partial" | "complete" | "invalid" {
+  if (bytes.length >= 1 && bytes[0] !== 0x16) return "invalid";
+  if (bytes.length >= 6 && bytes[5] !== 0x01) return "invalid";
+  if (bytes.length < 9) return bytes.length > MAX_HELLO_BYTES ? "invalid" : "partial";
+  const recordLength = bytes.readUInt16BE(3);
+  const helloLength = bytes.readUIntBE(6, 3);
+  // The hello must fit in the first record; clients send it that way.
+  if (helloLength + 4 > recordLength || 5 + recordLength > MAX_HELLO_BYTES) return "invalid";
+  return bytes.length >= 5 + recordLength ? "complete" : "partial";
+}
+
+/** The host_name in a complete client hello's server_name extension, lower case, if any. */
+export function helloServerName(bytes: Buffer): string | undefined {
+  try {
+    const end = 5 + bytes.readUInt16BE(3);
+    let at = 5 + 4 + 2 + 32; // handshake header, client version, random
+    at += 1 + bytes[at]; // session id
+    at += 2 + bytes.readUInt16BE(at); // cipher suites
+    at += 1 + bytes[at]; // compression methods
+    if (at + 2 > end) return undefined;
+    const extensionsEnd = Math.min(end, at + 2 + bytes.readUInt16BE(at));
+    at += 2;
+    while (at + 4 <= extensionsEnd) {
+      const type = bytes.readUInt16BE(at);
+      const length = bytes.readUInt16BE(at + 2);
+      at += 4;
+      if (type === 0x0000) {
+        let entry = at + 2; // server_name_list length
+        const listEnd = Math.min(at + length, extensionsEnd);
+        while (entry + 3 <= listEnd) {
+          const nameType = bytes[entry];
+          const nameLength = bytes.readUInt16BE(entry + 1);
+          entry += 3;
+          if (entry + nameLength > listEnd) return undefined;
+          if (nameType === 0) return bytes.toString("ascii", entry, entry + nameLength).toLowerCase();
+          entry += nameLength;
+        }
+        return undefined;
+      }
+      at += length;
+    }
+  } catch {
+    // Out-of-range reads mean a malformed hello.
+  }
+  return undefined;
 }
 
 /** Pipes two connected sockets into each other until either side closes. */

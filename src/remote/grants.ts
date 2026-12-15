@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** Most sign-ins remembered at once. A personal server needs a handful; the oldest go first. */
@@ -146,8 +146,17 @@ export class GrantStore {
     }
     mkdirSync(dirname(this.stateFile), { recursive: true });
     const temp = `${this.stateFile}.tmp`;
-    writeFileSync(temp, `${JSON.stringify({ version: 1, grants: Object.fromEntries(grants) })}\n`, { mode: 0o600 });
+    // Flush the file before the rename and the directory after it, so that once a rotation or a
+    // revocation has been answered, a power cut can't bring back the state from before it.
+    const fd = openSync(temp, "w", 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify({ version: 1, grants: Object.fromEntries(grants) })}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temp, this.stateFile);
+    syncDirectory(dirname(this.stateFile));
   }
 }
 
@@ -156,5 +165,23 @@ function dropExpired(grants: Map<string, Grant>, now: number): void {
     if (grant.exp <= now) {
       grants.delete(gid);
     }
+  }
+}
+
+/** Flushes a directory entry to disk. Some platforms (Windows) can't open a directory; skip there. */
+function syncDirectory(dir: string): void {
+  let fd: number;
+  try {
+    fd = openSync(dir, "r");
+  } catch {
+    return;
+  }
+  try {
+    fsyncSync(fd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EINVAL" && code !== "EPERM" && code !== "EISDIR") throw error;
+  } finally {
+    closeSync(fd);
   }
 }

@@ -21,7 +21,7 @@ Claude ──HTTPS──> 反向代理(443) ──> gateway(127.0.0.1:8787) ─�
   - 对话框不能填时（例如手机 App），Claude 用动态注册（RFC 7591）自己注册一个公开客户端，回调地址只能是 `https://claude.ai/api/mcp/auth_callback`。任何人都能注册，所以授权时会打开一个页面，要输入连接密码 `OAUTH_APPROVAL_PASSWORD`；没设这个密码就不开放注册。同一个来访 IP 15 分钟内输错 10 次会被暂时锁住，别人输错不会锁住你。
 - **token**：HMAC 自签名，绑定 `PUBLIC_URL/mcp`，别的服务器即使用同一个密钥也不认。access token 1 小时，refresh token 180 天。改 `OAUTH_CLIENT_SECRET` 即作废全部 token 和已注册的客户端。
 - **refresh token 只能用一次**：每次刷新都换一个新的。旧的被再次使用（说明有人拿到了副本）时，这次登录发出的所有 token 一起作废，要重新授权。刚换掉的旧 token 在 30 秒内还能用，免得网络重试被当成盗用。每次登录的记录存在 `STATE_FILE`（compose 里是数据卷 `state` 里的 `/data/state.json`），重启不丢。
-- **出站白名单**：`server` 所在的 Docker 网络没有出口，只能经 `gateway` 的 HTTPS 代理访问 `GATEWAY_ALLOW_HOSTS` 里的域名（默认只有 `flomoapp.com`）的 443 端口，连不到宿主机、局域网、tailnet 和其他外网地址。即使服务被攻破，也只能访问 flomo。
+- **出站白名单**：`server` 所在的 Docker 网络没有出口，只能经 `gateway` 的 HTTPS 代理访问 `GATEWAY_ALLOW_HOSTS` 里的域名（默认只有 `flomoapp.com`）的 443 端口，连不到宿主机、局域网、tailnet 和其他外网地址。网关还会核对 TLS 握手里请求的域名（SNI），和 CONNECT 的域名不一致就断开，所以同一个 IP 上的其他网站也连不上。网关看不到 TLS 里面的内容，唯一剩下的口子是：与 flomo 共用 IP、又不核对 Host 的站点（domain fronting）。
 - **同步缓存**：`sync_notes` 的结果在进程内共享，跨请求可用；重启后需要重新同步。
 
 ## 准备

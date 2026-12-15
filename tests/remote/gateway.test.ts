@@ -1,8 +1,36 @@
 import { once } from "node:events";
 import type { Server as HttpServer } from "node:http";
 import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGateway, isPublicAddress } from "../../src/remote/gateway.js";
+import { createGateway, helloServerName, isPublicAddress } from "../../src/remote/gateway.js";
+
+/** The first bytes a real Node TLS client sends: its client hello, asking for `servername`. */
+async function realHello(servername?: string): Promise<Buffer> {
+  const capture = createServer();
+  capture.listen(0, "127.0.0.1");
+  await once(capture, "listening");
+  const port = (capture.address() as AddressInfo).port;
+  const accepted = once(capture, "connection") as Promise<[Socket]>;
+  const tls = tlsConnect({ host: "127.0.0.1", port, ...(servername !== undefined ? { servername } : {}) });
+  tls.on("error", () => {});
+  const [socket] = await accepted;
+  const [hello] = (await once(socket, "data")) as [Buffer];
+  tls.destroy();
+  socket.destroy();
+  capture.close();
+  return hello;
+}
+
+/** Reads from `socket` until `length` bytes have arrived. */
+async function readBytes(socket: Socket, length: number): Promise<Buffer> {
+  let data = Buffer.alloc(0);
+  while (data.length < length) {
+    const [chunk] = (await once(socket, "data")) as [Buffer];
+    data = Buffer.concat([data, chunk]);
+  }
+  return data;
+}
 
 let echo: Server;
 let proxy: HttpServer;
@@ -57,10 +85,27 @@ describe("outbound proxy", () => {
   it("tunnels to an allowed host on the allowed port", async () => {
     const { socket, reply } = await connectVia(`flomoapp.com:${echoPort}`);
     expect(reply).toMatch(/^HTTP\/1\.1 200/);
-    socket.write("ping");
-    const [data] = (await once(socket, "data")) as [Buffer];
-    expect(data.toString()).toBe("ping");
+    // The echo server stands in for flomo, so it returns exactly what went through the tunnel.
+    const sent = Buffer.concat([await realHello("flomoapp.com"), Buffer.from("ping")]);
+    socket.write(sent);
+    expect((await readBytes(socket, sent.length)).equals(sent)).toBe(true);
     socket.destroy();
+  });
+
+  it.each([
+    ["names another site in its TLS hello", () => realHello("other.example")],
+    ["sends no server name", () => realHello()],
+    ["sends something other than TLS", async () => Buffer.from("GET / HTTP/1.1\r\nHost: other.example\r\n\r\n")],
+  ])("closes the tunnel when the client %s", async (_name, first) => {
+    let received = 0;
+    echo.on("connection", (upstream: Socket) => upstream.on("data", (chunk: Buffer) => (received += chunk.length)));
+    const { socket, reply } = await connectVia(`flomoapp.com:${echoPort}`);
+    expect(reply).toMatch(/^HTTP\/1\.1 200/);
+    const closed = once(socket, "close");
+    socket.write(await first());
+    await closed;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(received).toBe(0);
   });
 
   it.each([
@@ -122,9 +167,9 @@ describe("outbound proxy", () => {
     try {
       const ok = await send(port, `CONNECT flomoapp.com:${echoPort} HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n`);
       expect(ok.reply).toMatch(/^HTTP\/1\.1 200/);
-      ok.socket.write("ping");
-      const [chunk] = (await once(ok.socket, "data")) as [Buffer];
-      expect(chunk.toString()).toBe("ping");
+      const hello = await realHello("flomoapp.com");
+      ok.socket.write(hello);
+      expect((await readBytes(ok.socket, hello.length)).equals(hello)).toBe(true);
       ok.socket.destroy();
 
       addresses = [{ address: "127.0.0.2", family: 4 }];
@@ -149,6 +194,18 @@ describe("inbound relay", () => {
     const { socket, reply } = await send(relayPort, "hello");
     expect(reply).toBe("hello");
     socket.destroy();
+  });
+});
+
+describe("helloServerName", () => {
+  it("reads the name from a real TLS client hello", async () => {
+    expect(helloServerName(await realHello("FlomoApp.com"))).toBe("flomoapp.com");
+    expect(helloServerName(await realHello())).toBeUndefined();
+  });
+
+  it("returns nothing for a cut-off hello", async () => {
+    const hello = await realHello("flomoapp.com");
+    expect(helloServerName(hello.subarray(0, 60))).toBeUndefined();
   });
 });
 

@@ -330,6 +330,37 @@ describe("authorization codes", () => {
     clock += 5 * 60 * 1000 + 1;
     await expect(provider.challengeForAuthorizationCode(client, another)).rejects.toThrow(/authorization code/);
   });
+
+  it("never forgets a redeemed code before it expires, and waits instead when the list is full", async () => {
+    const provider = new SingleClientOAuthProvider({
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      resource: new URL("http://localhost/mcp"),
+      now: () => clock,
+    });
+    const client = (await provider.clientsStore.getClient(CLIENT_ID))!;
+    const issue = async (): Promise<string> => {
+      let location = "";
+      const res = { redirect: (_status: number, url: string) => void (location = url) } as unknown as ExpressResponse;
+      await provider.authorize(client, { codeChallenge: "c".repeat(43), redirectUri: CLAUDE_REDIRECT_URI, scopes: [] }, res);
+      return new URL(location).searchParams.get("code") ?? "";
+    };
+    const redeem = async (code: string) => provider.exchangeAuthorizationCode(client, code, undefined, CLAUDE_REDIRECT_URI);
+
+    const first = await issue();
+    await redeem(first);
+    for (let i = 0; i < 999; i++) {
+      await redeem(await issue());
+    }
+    // 1000 redeemed codes are remembered: the first is still refused, and new ones must wait.
+    await expect(redeem(first)).rejects.toThrow(/authorization code/);
+    const waiting = await issue();
+    await expect(redeem(waiting)).rejects.toThrow(/try again shortly/);
+    // Once the remembered codes expire there is room again; the expired codes stay refused.
+    clock += 5 * 60 * 1000 + 1;
+    await expect(redeem(first)).rejects.toThrow(/authorization code/);
+    await expect(redeem(await issue())).resolves.toHaveProperty("access_token");
+  });
 });
 
 describe("authorization codes across servers", () => {

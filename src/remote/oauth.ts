@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
-import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError, TemporarilyUnavailableError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
@@ -17,8 +17,9 @@ export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60;
 const CODE_TTL_MS = 5 * 60 * 1000;
 /**
- * Most redeemed authorization codes remembered (to refuse a second use) until they expire.
- * Only successful exchanges count, and those need the client secret or the approval password.
+ * Most redeemed authorization codes remembered (to refuse a second use) until they expire. A
+ * record is never dropped early: when the list is full, new exchanges are refused for a few
+ * minutes instead. Only exchanges count, and those need the client secret or the approval password.
  */
 const MAX_USED_CODES = 1000;
 const REGISTERED_CLIENT_PREFIX = "dcr.";
@@ -170,6 +171,8 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   ): Promise<OAuthTokens> {
     // The SDK calls this only after the client and the PKCE verifier have checked out.
     const pending = this.getCode(client, authorizationCode);
+    // Make sure the redemption can be remembered before anything else happens.
+    this.ensureRoomForUsedCode();
     if (redirectUri !== undefined && redirectUri !== pending.redirectUri) {
       this.markCodeUsed(pending);
       throw new InvalidGrantError("redirect_uri does not match the authorization request");
@@ -361,16 +364,22 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     return createHmac("sha256", this.codeKey).update(body).digest("base64url");
   }
 
-  private markCodeUsed(pending: PendingCode): void {
+  /**
+   * Forgets records whose code has expired (an expired code is refused anyway), then refuses the
+   * exchange if the list is still full. Dropping a live record would let its code be used twice.
+   */
+  private ensureRoomForUsedCode(): void {
     const now = this.now();
     for (const [nonce, expiresAt] of this.usedCodes) {
       if (expiresAt <= now) this.usedCodes.delete(nonce);
     }
-    this.usedCodes.set(pending.nonce, pending.expiresAt);
-    for (const nonce of this.usedCodes.keys()) {
-      if (this.usedCodes.size <= MAX_USED_CODES) break;
-      this.usedCodes.delete(nonce);
+    if (this.usedCodes.size >= MAX_USED_CODES) {
+      throw new TemporarilyUnavailableError("Too many sign-ins in the last few minutes; try again shortly");
     }
+  }
+
+  private markCodeUsed(pending: PendingCode): void {
+    this.usedCodes.set(pending.nonce, pending.expiresAt);
   }
 
   private refreshExpiresAt(): number {
