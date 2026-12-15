@@ -11,7 +11,7 @@ import type { EnvConfig } from "../../src/lib.js";
 import { createApp, trustProxy } from "../../src/remote/app.js";
 import { loadConnectorConfig } from "../../src/remote/config.js";
 import { REFRESH_GRACE_MS } from "../../src/remote/grants.js";
-import { ACCESS_TOKEN_TTL_SECONDS, CLAUDE_REDIRECT_URI, MAX_PENDING_CODES, SingleClientOAuthProvider } from "../../src/remote/oauth.js";
+import { ACCESS_TOKEN_TTL_SECONDS, CLAUDE_REDIRECT_URI, SingleClientOAuthProvider } from "../../src/remote/oauth.js";
 import type { Response as ExpressResponse } from "express";
 
 const CLIENT_ID = "test-client";
@@ -257,9 +257,9 @@ describe("token audience", () => {
   });
 });
 
-describe("pending authorization codes", () => {
+describe("authorization codes", () => {
   // The SDK rate-limits /authorize per IP, so this talks to the provider directly.
-  it("keeps at most a fixed number, dropping the oldest", async () => {
+  it("keeps no pool that unauthenticated requests could fill", async () => {
     const provider = new SingleClientOAuthProvider({
       clientId: CLIENT_ID,
       clientSecret: CLIENT_SECRET,
@@ -267,22 +267,51 @@ describe("pending authorization codes", () => {
       now: () => clock,
     });
     const client = (await provider.clientsStore.getClient(CLIENT_ID))!;
-    const issue = async (): Promise<string> => {
+    const issue = async (challenge: string): Promise<string> => {
       let location = "";
       const res = { redirect: (_status: number, url: string) => void (location = url) } as unknown as ExpressResponse;
-      await provider.authorize(client, { codeChallenge: "c".repeat(43), redirectUri: CLAUDE_REDIRECT_URI, scopes: [] }, res);
+      await provider.authorize(client, { codeChallenge: challenge, redirectUri: CLAUDE_REDIRECT_URI, scopes: [] }, res);
       return new URL(location).searchParams.get("code") ?? "";
     };
 
-    const oldest = await issue();
-    const second = await issue();
-    for (let i = 0; i < MAX_PENDING_CODES - 1; i++) {
-      await issue();
+    const owners = await issue("o".repeat(43));
+    for (let i = 0; i < 1000; i++) {
+      await issue("x".repeat(43));
     }
-    const newest = await issue();
-    await expect(provider.challengeForAuthorizationCode(client, oldest)).rejects.toThrow(/authorization code/);
-    await expect(provider.challengeForAuthorizationCode(client, second)).rejects.toThrow(/authorization code/);
-    await expect(provider.challengeForAuthorizationCode(client, newest)).resolves.toBe("c".repeat(43));
+    await expect(provider.challengeForAuthorizationCode(client, owners)).resolves.toBe("o".repeat(43));
+    await expect(provider.exchangeAuthorizationCode(client, owners, undefined, CLAUDE_REDIRECT_URI)).resolves.toHaveProperty("access_token");
+    // Used once, then refused; a tampered code is refused too.
+    await expect(provider.challengeForAuthorizationCode(client, owners)).rejects.toThrow(/authorization code/);
+    const another = await issue("o".repeat(43));
+    await expect(provider.challengeForAuthorizationCode(client, `${another}x`)).rejects.toThrow(/authorization code/);
+    clock += 5 * 60 * 1000 + 1;
+    await expect(provider.challengeForAuthorizationCode(client, another)).rejects.toThrow(/authorization code/);
+  });
+});
+
+describe("error handling", () => {
+  it("answers a malformed MCP body with a parse error and keeps its text out of the logs", async () => {
+    const tokens = await signIn();
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+    try {
+      const res = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokens.access_token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_note","arguments":{"content":"my secret diary entry"',
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ jsonrpc: "2.0", error: { code: -32700 } });
+    } finally {
+      console.error = original;
+    }
+    expect(lines.join("\n")).not.toContain("secret diary");
+    expect(lines.join("\n")).toContain("entity.parse.failed");
   });
 });
 

@@ -13,8 +13,11 @@ export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60;
 const CODE_TTL_MS = 5 * 60 * 1000;
-/** Most unused authorization codes kept at once; the oldest are dropped first. */
-export const MAX_PENDING_CODES = 100;
+/**
+ * Most redeemed authorization codes remembered (to refuse a second use) until they expire.
+ * Only successful exchanges count, and those need the client secret or the approval password.
+ */
+const MAX_USED_CODES = 1000;
 const REGISTERED_CLIENT_PREFIX = "dcr.";
 /** Wrong approval passwords allowed per client IP and window before the form locks for that IP. */
 const MAX_FAILED_APPROVALS = 10;
@@ -41,12 +44,14 @@ export interface OAuthProviderOptions {
   now?: () => number;
 }
 
+/** What an authorization code carries. Codes are signed, so the server keeps none until used. */
 interface PendingCode {
   clientId: string;
   codeChallenge: string;
   redirectUri: string;
   scopes: string[];
   expiresAt: number;
+  nonce: string;
 }
 
 interface TokenPayload {
@@ -80,7 +85,8 @@ interface TokenPayload {
  */
 export class SingleClientOAuthProvider implements OAuthServerProvider {
   readonly clientsStore: OAuthRegisteredClientsStore;
-  private readonly codes = new Map<string, PendingCode>();
+  /** Nonces of redeemed codes and when the code expires, oldest first. */
+  private readonly usedCodes = new Map<string, number>();
   private readonly signingKey: Buffer;
   private readonly clientId: string;
   private readonly audience: string;
@@ -119,14 +125,15 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
       return;
     }
     this.checkResource(params.resource);
-    this.dropOldCodes();
-    const code = randomBytes(32).toString("base64url");
-    this.codes.set(code, {
+    // Signed and stateless: anyone may ask the pre-registered client for codes without a secret,
+    // so a server-side pool of them could be filled to push out the owner's code.
+    const code = this.signCode({
       clientId: client.client_id,
       codeChallenge: params.codeChallenge,
       redirectUri: params.redirectUri,
       scopes: params.scopes ?? [],
       expiresAt: this.now() + CODE_TTL_MS,
+      nonce: randomBytes(12).toString("base64url"),
     });
 
     const target = new URL(params.redirectUri);
@@ -148,16 +155,18 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     redirectUri?: string,
     resource?: URL,
   ): Promise<OAuthTokens> {
+    // The SDK calls this only after the client and the PKCE verifier have checked out.
     const pending = this.getCode(client, authorizationCode);
-    this.codes.delete(authorizationCode);
     if (redirectUri !== undefined && redirectUri !== pending.redirectUri) {
+      this.markCodeUsed(pending);
       throw new InvalidGrantError("redirect_uri does not match the authorization request");
     }
     this.checkResource(resource);
     const gid = randomBytes(12).toString("base64url");
-    const tokens = this.issueTokens(client.client_id, pending.scopes, gid, 0);
+    // Record the sign-in first: if that fails, the code can still be used on a retry.
     this.grants.start(gid, this.refreshExpiresAt());
-    return tokens;
+    this.markCodeUsed(pending);
+    return this.issueTokens(client.client_id, pending.scopes, gid, 0);
   }
 
   async exchangeRefreshToken(
@@ -299,25 +308,47 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     }
   }
 
-  private getCode(client: OAuthClientInformationFull, code: string): PendingCode {
-    const pending = this.codes.get(code);
-    if (!pending || pending.clientId !== client.client_id || pending.expiresAt <= this.now()) {
-      throw new InvalidGrantError("Invalid or expired authorization code");
-    }
-    return pending;
+  private signCode(pending: PendingCode): string {
+    const body = Buffer.from(JSON.stringify(pending)).toString("base64url");
+    return `${body}.${this.sign(`code\0${body}`)}`;
   }
 
-  /** Drops expired codes, then the oldest ones, so there is room for one more. */
-  private dropOldCodes(): void {
-    const now = this.now();
-    for (const [code, pending] of this.codes) {
-      if (pending.expiresAt <= now) {
-        this.codes.delete(code);
-      }
+  private getCode(client: OAuthClientInformationFull, code: string): PendingCode {
+    const invalid = new InvalidGrantError("Invalid or expired authorization code");
+    const [body, signature, extra] = code.split(".");
+    if (!body || !signature || extra !== undefined || !safeEqual(signature, this.sign(`code\0${body}`))) {
+      throw invalid;
     }
-    for (const code of this.codes.keys()) {
-      if (this.codes.size < MAX_PENDING_CODES) break;
-      this.codes.delete(code);
+    let pending: Partial<PendingCode>;
+    try {
+      pending = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Partial<PendingCode>;
+    } catch {
+      throw invalid;
+    }
+    if (
+      pending.clientId !== client.client_id ||
+      typeof pending.codeChallenge !== "string" ||
+      typeof pending.redirectUri !== "string" ||
+      !Array.isArray(pending.scopes) ||
+      typeof pending.expiresAt !== "number" ||
+      pending.expiresAt <= this.now() ||
+      typeof pending.nonce !== "string" ||
+      this.usedCodes.has(pending.nonce)
+    ) {
+      throw invalid;
+    }
+    return { ...(pending as PendingCode), scopes: pending.scopes.map(String) };
+  }
+
+  private markCodeUsed(pending: PendingCode): void {
+    const now = this.now();
+    for (const [nonce, expiresAt] of this.usedCodes) {
+      if (expiresAt <= now) this.usedCodes.delete(nonce);
+    }
+    this.usedCodes.set(pending.nonce, pending.expiresAt);
+    for (const nonce of this.usedCodes.keys()) {
+      if (this.usedCodes.size <= MAX_USED_CODES) break;
+      this.usedCodes.delete(nonce);
     }
   }
 

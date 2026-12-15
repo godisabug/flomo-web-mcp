@@ -32,7 +32,7 @@ export type RefreshCheck = { ok: true; gen: number } | { ok: false };
  * longer knows is accepted once and starts a new record.
  */
 export class GrantStore {
-  private readonly grants = new Map<string, Grant>();
+  private grants = new Map<string, Grant>();
 
   constructor(
     private readonly now: () => number,
@@ -94,25 +94,31 @@ export class GrantStore {
     return this.grants.size;
   }
 
+  /**
+   * Applies a change to a copy, saves the copy, and only then keeps it: if the state file can't
+   * be written the request fails and nothing moves on, so the client's token still works.
+   */
   private set(gid: string, grant: Grant): void {
+    const next = new Map(this.grants);
     // Re-insert so the map stays ordered by last change, oldest first.
-    this.grants.delete(gid);
-    this.grants.set(gid, grant);
-    this.dropExpired();
-    for (const key of this.grants.keys()) {
-      if (this.grants.size <= MAX_GRANTS) break;
-      this.grants.delete(key);
+    next.delete(gid);
+    next.set(gid, grant);
+    dropExpired(next, this.now());
+    // Over the cap, forget the oldest live sign-ins first. A revoked one is kept until its tokens
+    // expire, or forgetting it would make them work again; only when nothing else is left to drop
+    // do revoked records go too.
+    for (const pass of [false, true]) {
+      for (const [key, value] of next) {
+        if (next.size <= MAX_GRANTS) break;
+        if (pass || !value.revoked) next.delete(key);
+      }
     }
-    this.save();
+    this.save(next);
+    this.grants = next;
   }
 
   private dropExpired(): void {
-    const now = this.now();
-    for (const [gid, grant] of this.grants) {
-      if (grant.exp <= now) {
-        this.grants.delete(gid);
-      }
-    }
+    dropExpired(this.grants, this.now());
   }
 
   private load(file: string): void {
@@ -148,13 +154,21 @@ export class GrantStore {
     this.dropExpired();
   }
 
-  private save(): void {
+  private save(grants: Map<string, Grant>): void {
     if (!this.stateFile) {
       return;
     }
     mkdirSync(dirname(this.stateFile), { recursive: true });
     const temp = `${this.stateFile}.tmp`;
-    writeFileSync(temp, `${JSON.stringify({ version: 1, grants: Object.fromEntries(this.grants) })}\n`, { mode: 0o600 });
+    writeFileSync(temp, `${JSON.stringify({ version: 1, grants: Object.fromEntries(grants) })}\n`, { mode: 0o600 });
     renameSync(temp, this.stateFile);
+  }
+}
+
+function dropExpired(grants: Map<string, Grant>, now: number): void {
+  for (const [gid, grant] of grants) {
+    if (grant.exp <= now) {
+      grants.delete(gid);
+    }
   }
 }

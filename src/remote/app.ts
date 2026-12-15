@@ -64,7 +64,8 @@ export function createApp({ connector, flomo, clients, now }: AppOptions): expre
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
-      log("error", "MCP request failed", error);
+      // The name only: a message can quote the request, and the logs never hold note content.
+      log("error", "MCP request failed", error instanceof Error ? error.name : "unknown");
       if (!res.headersSent) {
         res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
       }
@@ -76,7 +77,35 @@ export function createApp({ connector, flomo, clients, now }: AppOptions): expre
     res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
   });
 
+  app.use(handleErrors);
+
   return app;
+}
+
+/**
+ * Last-resort error handler, in place of Express's default one, which logs the error's stack.
+ * A body that fails to parse would put part of the raw request (for create_note, the note) into
+ * that message, so only the kind of error and the status are logged and answered.
+ */
+function handleErrors(error: unknown, req: Request, res: Response, next: NextFunction): void {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  const { status, type } = (error ?? {}) as { status?: unknown; type?: unknown };
+  const code = typeof status === "number" && status >= 400 && status < 600 ? status : 500;
+  const kind = typeof type === "string" ? type : error instanceof Error ? error.name : "unknown";
+  log(code >= 500 ? "error" : "warn", `Request to ${req.path} failed with ${code}`, kind);
+  if (req.path === "/mcp") {
+    const parseFailed = type === "entity.parse.failed";
+    res.status(code).json({
+      jsonrpc: "2.0",
+      error: parseFailed ? { code: -32700, message: "Parse error" } : { code: -32603, message: "Request failed" },
+      id: null,
+    });
+    return;
+  }
+  res.status(code).json({ error: code >= 500 ? "server_error" : "invalid_request" });
 }
 
 /**
