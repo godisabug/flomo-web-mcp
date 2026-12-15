@@ -103,6 +103,40 @@ describe("outbound proxy", () => {
     }
   });
 
+  it("falls back to the next checked address when one refuses, and answers 502 when none connects", async () => {
+    // Nothing listens on 127.0.0.2 at the echo port, so that address refuses the connection.
+    let addresses = [
+      { address: "127.0.0.2", family: 4 },
+      { address: "127.0.0.1", family: 4 },
+    ];
+    const multi = createGateway({
+      allowHosts: ["flomoapp.com"],
+      allowPort: echoPort,
+      upstream: { host: "127.0.0.1", port: echoPort },
+      lookup: async () => addresses,
+      isPublicAddress: (address) => address.startsWith("127."),
+    });
+    multi.proxy.listen(0, "127.0.0.1");
+    await once(multi.proxy, "listening");
+    const port = (multi.proxy.address() as AddressInfo).port;
+    try {
+      const ok = await send(port, `CONNECT flomoapp.com:${echoPort} HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n`);
+      expect(ok.reply).toMatch(/^HTTP\/1\.1 200/);
+      ok.socket.write("ping");
+      const [chunk] = (await once(ok.socket, "data")) as [Buffer];
+      expect(chunk.toString()).toBe("ping");
+      ok.socket.destroy();
+
+      addresses = [{ address: "127.0.0.2", family: 4 }];
+      const failed = await send(port, `CONNECT flomoapp.com:${echoPort} HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n`);
+      expect(failed.reply).toMatch(/^HTTP\/1\.1 502/);
+      failed.socket.destroy();
+    } finally {
+      multi.proxy.close();
+      multi.relay.close();
+    }
+  });
+
   it("refuses plain HTTP proxy requests", async () => {
     const { socket, reply } = await send(proxyPort, "GET http://flomoapp.com/ HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n");
     expect(reply).toMatch(/^HTTP\/1\.1 403/);

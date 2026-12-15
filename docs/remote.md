@@ -51,7 +51,7 @@ openssl rand -hex 32   # 填到 OAUTH_CLIENT_SECRET
 | `FLOMO_AUTHORIZATION` | flomo Web 登录态 |
 | `FLOMO_TIMEZONE` | 默认 `Asia/Shanghai` |
 | `PORT` / `HOST` | 监听地址，默认 `8787` / `127.0.0.1`（只让本机的反向代理连）。只在不用 Docker 运行时有效，compose 里固定为 8787 / `0.0.0.0`，要换宿主机端口请用 `HOST_PORT` |
-| `STATE_FILE` | 保存登录记录（refresh token 轮换用）的文件。compose 里固定为 `/data/state.json`。不用 Docker 时不设就只存在内存里，重启后旧的 refresh token 会被当作新登录接受一次 |
+| `STATE_FILE` | 保存登录记录（refresh token 轮换用）的文件。compose 里固定为 `/data/state.json`。不用 Docker 时不设就只存在内存里，每次重启后 Claude 都要重新授权 |
 | `HOST_PORT` | 宿主机上绑定的端口（只绑 127.0.0.1），默认 `8787`，只给 compose 用 |
 | `TRUST_PROXY` | 前面有几层反向代理，默认 `1`。只认本机或内网代理传来的 `X-Forwarded-For`，用来按 IP 计算连接密码输错次数 |
 
@@ -136,4 +136,4 @@ npm ci && npm run build
 PUBLIC_URL=https://你的域名 OAUTH_CLIENT_ID=... OAUTH_CLIENT_SECRET=... FLOMO_AUTHORIZATION=... node dist/remote/index.js
 ```
 
-也会读取当前目录的 `.env`。这样运行没有出站白名单，服务能访问的地方就是这台机器能访问的地方。默认只监听 `127.0.0.1`，由本机的反向代理转发；建议设 `STATE_FILE`（例如 `./data/state.json`），重启后 refresh token 的使用记录不丢。
+也会读取当前目录的 `.env`。这样运行没有出站白名单，服务能访问的地方就是这台机器能访问的地方。默认只监听 `127.0.0.1`，由本机的反向代理转发；建议设 `STATE_FILE`（例如 `./data/state.json`），否则每次重启后 Claude 都要重新授权。

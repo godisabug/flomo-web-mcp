@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
-import { InvalidClientMetadataError, InvalidGrantError, InvalidTargetError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
@@ -178,7 +178,7 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   async exchangeRefreshToken(
     client: OAuthClientInformationFull,
     refreshToken: string,
-    _scopes?: string[],
+    scopes?: string[],
     resource?: URL,
   ): Promise<OAuthTokens> {
     this.checkResource(resource);
@@ -186,11 +186,15 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     if (!payload || payload.cid !== client.client_id || payload.gen === undefined) {
       throw new InvalidGrantError("Invalid refresh token");
     }
+    // A refresh may narrow the scope but never widen it (RFC 6749 section 6).
+    if (scopes?.some((scope) => !payload.scp.includes(scope))) {
+      throw new InvalidScopeError("Requested scope exceeds the original grant");
+    }
     const check = this.grants.refresh(payload.gid, payload.gen, this.refreshExpiresAt());
     if (!check.ok) {
       throw new InvalidGrantError("Refresh token was already used or revoked; sign in again");
     }
-    return this.issueTokens(client.client_id, payload.scp, payload.gid, check.gen);
+    return this.issueTokens(client.client_id, scopes ?? payload.scp, payload.gid, check.gen);
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {

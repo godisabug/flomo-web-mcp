@@ -27,9 +27,9 @@ export type RefreshCheck = { ok: true; gen: number } | { ok: false };
  * each refresh token works once, and using one that was already replaced revokes the whole
  * sign-in (OAuth 2.1 section 4.3.1), access tokens included.
  *
- * With a state file the records survive restarts, and a sign-in the file doesn't know is
- * refused. Without one they live in memory: after a restart, a refresh token the server no
- * longer knows is accepted once and starts a new record.
+ * A token whose sign-in has no record is refused, so a revoked sign-in can't come back. With a
+ * state file the records survive restarts; without one they live in memory, and a restart signs
+ * every client out (they sign in again).
  */
 export class GrantStore {
   private grants = new Map<string, Grant>();
@@ -57,14 +57,7 @@ export class GrantStore {
     this.dropExpired();
     const now = this.now();
     const grant = this.grants.get(gid);
-    if (!grant) {
-      if (this.stateFile) {
-        return { ok: false };
-      }
-      this.set(gid, { gen: gen + 1, exp, graceUntil: now + REFRESH_GRACE_MS });
-      return { ok: true, gen: gen + 1 };
-    }
-    if (grant.revoked) {
+    if (!grant || grant.revoked) {
       return { ok: false };
     }
     if (gen === grant.gen) {
@@ -81,13 +74,10 @@ export class GrantStore {
     return { ok: false };
   }
 
-  /** False when the sign-in was revoked, or, with a state file, is unknown. */
+  /** False when the sign-in is unknown, expired or revoked. */
   isActive(gid: string): boolean {
     const grant = this.grants.get(gid);
-    if (!grant) {
-      return !this.stateFile;
-    }
-    return !grant.revoked && grant.exp > this.now();
+    return grant !== undefined && !grant.revoked && grant.exp > this.now();
   }
 
   get size(): number {
@@ -104,14 +94,10 @@ export class GrantStore {
     next.delete(gid);
     next.set(gid, grant);
     dropExpired(next, this.now());
-    // Over the cap, forget the oldest live sign-ins first. A revoked one is kept until its tokens
-    // expire, or forgetting it would make them work again; only when nothing else is left to drop
-    // do revoked records go too.
-    for (const pass of [false, true]) {
-      for (const [key, value] of next) {
-        if (next.size <= MAX_GRANTS) break;
-        if (pass || !value.revoked) next.delete(key);
-      }
+    // Over the cap, the oldest sign-ins are forgotten, which signs those clients out.
+    for (const key of next.keys()) {
+      if (next.size <= MAX_GRANTS) break;
+      next.delete(key);
     }
     this.save(next);
     this.grants = next;

@@ -7,7 +7,7 @@ import { GrantStore, MAX_GRANTS, REFRESH_GRACE_MS } from "../../src/remote/grant
 const DAY = 24 * 60 * 60 * 1000;
 
 describe("GrantStore", () => {
-  it("keeps a revoked sign-in when the cap pushes out old records", () => {
+  it("refuses sign-ins it has no record of, so a revoked one can't come back", () => {
     let clock = Date.now();
     const store = new GrantStore(() => clock);
     store.start("stolen", clock + DAY);
@@ -20,10 +20,16 @@ describe("GrantStore", () => {
       store.start(`g${i}`, clock + DAY);
     }
     expect(store.size).toBe(MAX_GRANTS);
-    // Without the record, an unknown sign-in would be accepted again in memory-only mode.
+    // The cap pushed out the revoked record and the oldest live one: both stay refused.
     expect(store.isActive("stolen")).toBe(false);
     expect(store.refresh("stolen", 1, clock + DAY)).toEqual({ ok: false });
-    expect(store.isActive("g0")).toBe(true); // forgotten, so accepted again: memory-only mode
+    expect(store.isActive("g0")).toBe(false);
+    expect(store.isActive(`g${MAX_GRANTS}`)).toBe(true);
+
+    // Without a state file a restart forgets everything, and every sign-in is refused.
+    const restarted = new GrantStore(() => clock);
+    expect(restarted.isActive(`g${MAX_GRANTS}`)).toBe(false);
+    expect(restarted.refresh(`g${MAX_GRANTS}`, 0, clock + DAY)).toEqual({ ok: false });
   });
 
   it("changes nothing when the state file can't be written", () => {

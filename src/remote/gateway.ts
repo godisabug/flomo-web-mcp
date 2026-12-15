@@ -12,6 +12,7 @@ import { BlockList, connect, createServer as createTcpServer, isIP, type Server 
 import { pathToFileURL } from "node:url";
 
 const IDLE_TIMEOUT_MS = 5 * 60_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 
 export interface GatewayOptions {
   /** Exact host names the connector may reach, lower case. */
@@ -101,12 +102,26 @@ export function createGateway(options: GatewayOptions): { proxy: HttpServer; rel
         if (addresses.length === 0 || !addresses.every((entry) => isPublic(entry.address))) {
           return deny("resolves to a non-public address");
         }
-        const upstream = connect({ host: addresses[0].address, port: target.port });
-        pipe(client, upstream, () => {
-          if (head.length > 0) upstream.write(head);
-          client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-          log({ event: "allowed", target: req.url });
-        });
+        // Connect to the checked addresses themselves, in order, never to the name again.
+        connectAny(
+          addresses.map((entry) => entry.address),
+          target.port,
+        ).then(
+          (upstream) => {
+            if (client.destroyed) {
+              upstream.destroy();
+              return;
+            }
+            if (head.length > 0) upstream.write(head);
+            client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+            join(client, upstream);
+            log({ event: "allowed", target: req.url });
+          },
+          () => {
+            log({ event: "failed", target: req.url, reason: "no address reachable" });
+            if (!client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+          },
+        );
       },
       () => deny("lookup failed"),
     );
@@ -125,27 +140,56 @@ function parseTarget(value: string): { host: string; port: number } | undefined 
   return { host: match[1].toLowerCase(), port: Number(match[2]) };
 }
 
-function pipe(a: Socket, b: Socket, onConnect?: () => void): void {
-  let connected = false;
+/** Connects to the first of `addresses` that accepts, trying them in order. */
+function connectAny(addresses: string[], port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const attempt = (index: number): void => {
+      if (index >= addresses.length) {
+        reject(new Error("no address reachable"));
+        return;
+      }
+      const socket = connect({ host: addresses[index], port });
+      const fail = () => {
+        socket.destroy();
+        attempt(index + 1);
+      };
+      socket.setTimeout(CONNECT_TIMEOUT_MS, fail);
+      socket.once("error", fail);
+      socket.once("connect", () => {
+        socket.setTimeout(0);
+        socket.off("error", fail);
+        socket.off("timeout", fail);
+        resolve(socket);
+      });
+    };
+    attempt(0);
+  });
+}
+
+/** Pipes two connected sockets into each other until either side closes. */
+function join(a: Socket, b: Socket): void {
+  for (const [one, other] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    one.setTimeout(IDLE_TIMEOUT_MS, () => one.destroy());
+    one.on("error", () => other.destroy());
+    one.on("close", () => other.destroy());
+    one.pipe(other);
+  }
+}
+
+/** Relays a client to an upstream socket that is still connecting. */
+function pipe(a: Socket, b: Socket): void {
   a.setTimeout(IDLE_TIMEOUT_MS, () => a.destroy());
   b.setTimeout(IDLE_TIMEOUT_MS, () => b.destroy());
   a.on("error", () => b.destroy());
   a.on("close", () => b.destroy());
+  b.on("error", () => a.destroy());
+  b.on("close", () => a.destroy());
   b.on("connect", () => {
-    connected = true;
-    onConnect?.();
     a.pipe(b);
     b.pipe(a);
-  });
-  b.on("error", () => {
-    if (!connected && onConnect) {
-      a.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
-    } else {
-      a.destroy();
-    }
-  });
-  b.on("close", () => {
-    if (connected || !onConnect) a.destroy();
   });
 }
 

@@ -169,6 +169,16 @@ describe("refresh token rotation", () => {
     expect((await callMcp(other.access_token)).status).toBe(200);
   });
 
+  it("refuses a refresh that asks for more scope than the sign-in had", async () => {
+    const first = await signIn();
+    const wider = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, scope: "flomo admin" });
+    expect(wider.status).toBe(400);
+    expect(await wider.json()).toMatchObject({ error: "invalid_scope" });
+    // The refused request didn't use up the refresh token.
+    const same = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, scope: "flomo" });
+    expect(same.status).toBe(200);
+  });
+
   it("accepts a retry of the refresh token it just replaced, for a short while", async () => {
     const first = await signIn();
     await refresh(first.refresh_token);
