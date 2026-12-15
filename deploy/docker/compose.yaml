@@ -22,6 +22,10 @@ services:
       # The gateway and the health check expect 8787, so a PORT in .env is overridden here.
       PORT: "8787"
       HOST: 0.0.0.0
+      # Sign-in records for refresh token rotation, kept across restarts and rebuilds.
+      STATE_FILE: /data/state.json
+    volumes:
+      - state:/data
     networks:
       - internal
     mem_limit: 256m
@@ -53,6 +57,9 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  state:
 
 networks:
   internal:

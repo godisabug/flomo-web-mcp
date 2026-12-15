@@ -19,7 +19,8 @@ Claude ──HTTPS──> 反向代理(443) ──> gateway(127.0.0.1:8787) ─�
 - **认证**：OAuth 2.1 + PKCE，两种连接方式：
   - 「添加自定义连接器」对话框能填客户端时，填预先配置的 `OAUTH_CLIENT_ID` + `OAUTH_CLIENT_SECRET`，授权直接放行：拿不到密钥的人换不到 token。
   - 对话框不能填时（例如手机 App），Claude 用动态注册（RFC 7591）自己注册一个公开客户端，回调地址只能是 `https://claude.ai/api/mcp/auth_callback`。任何人都能注册，所以授权时会打开一个页面，要输入连接密码 `OAUTH_APPROVAL_PASSWORD`；没设这个密码就不开放注册。同一个来访 IP 15 分钟内输错 10 次会被暂时锁住，别人输错不会锁住你。
-- **token**：自签名、无状态（HMAC），重启不失效。access token 1 小时，refresh token 180 天。改 `OAUTH_CLIENT_SECRET` 即作废全部 token 和已注册的客户端。
+- **token**：HMAC 自签名，绑定 `PUBLIC_URL/mcp`，别的服务器即使用同一个密钥也不认。access token 1 小时，refresh token 180 天。改 `OAUTH_CLIENT_SECRET` 即作废全部 token 和已注册的客户端。
+- **refresh token 只能用一次**：每次刷新都换一个新的。旧的被再次使用（说明有人拿到了副本）时，这次登录发出的所有 token 一起作废，要重新授权。刚换掉的旧 token 在 30 秒内还能用，免得网络重试被当成盗用。每次登录的记录存在 `STATE_FILE`（compose 里是数据卷 `state` 里的 `/data/state.json`），重启不丢。
 - **出站白名单**：`server` 所在的 Docker 网络没有出口，只能经 `gateway` 的 HTTPS 代理访问 `GATEWAY_ALLOW_HOSTS` 里的域名（默认只有 `flomoapp.com`）的 443 端口，连不到宿主机、局域网、tailnet 和其他外网地址。即使服务被攻破，也只能访问 flomo。
 - **同步缓存**：`sync_notes` 的结果在进程内共享，跨请求可用；重启后需要重新同步。
 
@@ -49,7 +50,8 @@ openssl rand -hex 32   # 填到 OAUTH_CLIENT_SECRET
 | `OAUTH_APPROVAL_PASSWORD` | 连接密码，至少 12 位。设了才开放动态注册，每次授权都要输入 |
 | `FLOMO_AUTHORIZATION` | flomo Web 登录态 |
 | `FLOMO_TIMEZONE` | 默认 `Asia/Shanghai` |
-| `PORT` / `HOST` | 监听地址，默认 `8787` / `0.0.0.0`。只在不用 Docker 运行时有效，compose 里固定为 8787，要换宿主机端口请用 `HOST_PORT` |
+| `PORT` / `HOST` | 监听地址，默认 `8787` / `127.0.0.1`（只让本机的反向代理连）。只在不用 Docker 运行时有效，compose 里固定为 8787 / `0.0.0.0`，要换宿主机端口请用 `HOST_PORT` |
+| `STATE_FILE` | 保存登录记录（refresh token 轮换用）的文件。compose 里固定为 `/data/state.json`。不用 Docker 时不设就只存在内存里，重启后旧的 refresh token 会被当作新登录接受一次 |
 | `HOST_PORT` | 宿主机上绑定的端口（只绑 127.0.0.1），默认 `8787`，只给 compose 用 |
 | `TRUST_PROXY` | 前面有几层反向代理，默认 `1`。只认本机或内网代理传来的 `X-Forwarded-For`，用来按 IP 计算连接密码输错次数 |
 
@@ -111,7 +113,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的域名/mcp   # 40
 ## 日常维护
 
 - **flomo 登录态过期**（工具返回 `AUTH_EXPIRED`）：改 `.env` 里的 `FLOMO_AUTHORIZATION`，`docker compose up -d`。Claude 那边不用动。
-- **作废所有 token**：换 `OAUTH_CLIENT_SECRET` 并 `docker compose up -d --force-recreate server`。Claude 自己注册的客户端也会失效，需要删掉连接器重新添加。
+- **作废所有 token**：换 `OAUTH_CLIENT_SECRET` 并 `docker compose up -d --force-recreate server`。Claude 自己注册的客户端也会失效，需要删掉连接器重新添加。只想让所有设备重新授权、保留已注册的客户端时，`docker compose down` 后删掉数据卷 `state`（`docker volume rm docker_state`，名字以 `docker volume ls` 为准）再 `docker compose up -d`。
 - **换连接密码**：改 `OAUTH_APPROVAL_PASSWORD` 并 `docker compose up -d --force-recreate server`。已经连上的不受影响。
 - **更新**：`git pull`，然后 `docker compose up -d --build --remove-orphans`。
 - **看日志**：`docker compose logs -f`。日志不包含 token 和笔记内容。
@@ -119,7 +121,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的域名/mcp   # 40
 ## 卸载
 
 ```bash
-docker compose down --rmi local
+docker compose down --rmi local --volumes
 sudo rm /etc/nginx/sites-enabled/flomo.example.com /etc/nginx/sites-available/flomo.example.com
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot delete --cert-name 你的域名
@@ -134,4 +136,4 @@ npm ci && npm run build
 PUBLIC_URL=https://你的域名 OAUTH_CLIENT_ID=... OAUTH_CLIENT_SECRET=... FLOMO_AUTHORIZATION=... node dist/remote/index.js
 ```
 
-也会读取当前目录的 `.env`。这样运行没有出站白名单，服务能访问的地方就是这台机器能访问的地方。
+也会读取当前目录的 `.env`。这样运行没有出站白名单，服务能访问的地方就是这台机器能访问的地方。默认只监听 `127.0.0.1`，由本机的反向代理转发；建议设 `STATE_FILE`（例如 `./data/state.json`），重启后 refresh token 的使用记录不丢。

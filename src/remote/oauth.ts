@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
-import { InvalidClientMetadataError, InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { InvalidClientMetadataError, InvalidGrantError, InvalidTargetError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { GrantStore } from "./grants.js";
 
 /** The one redirect URI that claude.ai, Claude Desktop, Claude mobile and Claude Duet use. */
 export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
@@ -12,6 +13,8 @@ export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60;
 const CODE_TTL_MS = 5 * 60 * 1000;
+/** Most unused authorization codes kept at once; the oldest are dropped first. */
+export const MAX_PENDING_CODES = 100;
 const REGISTERED_CLIENT_PREFIX = "dcr.";
 /** Wrong approval passwords allowed per client IP and window before the form locks for that IP. */
 const MAX_FAILED_APPROVALS = 10;
@@ -22,6 +25,13 @@ const MAX_TRACKED_IPS = 1000;
 export interface OAuthProviderOptions {
   clientId: string;
   clientSecret: string;
+  /**
+   * The MCP endpoint these tokens are for (PUBLIC_URL + /mcp). Tokens carry it and are refused by
+   * any other server, even one that shares the client secret.
+   */
+  resource: URL;
+  /** Where to keep sign-in records across restarts (see GrantStore). */
+  stateFile?: string;
   /**
    * Turns on dynamic client registration, for Claude apps whose "Add custom connector" dialog
    * has no client ID field. Registered clients are public (PKCE only), so every sign-in through
@@ -41,9 +51,15 @@ interface PendingCode {
 
 interface TokenPayload {
   typ: "access" | "refresh";
+  /** Audience: the MCP endpoint the token is for. */
+  aud: string;
   cid: string;
   scp: string[];
   exp: number;
+  /** Grant ID: the sign-in this token belongs to. */
+  gid: string;
+  /** Generation of a refresh token within its sign-in. */
+  gen?: number;
 }
 
 /**
@@ -57,22 +73,28 @@ interface TokenPayload {
  *   They are public clients limited to Claude's callback URL. Anyone can register one, so the
  *   authorization step asks for the approval password; without it no code is issued.
  *
- * Client IDs of registered clients and all tokens are stateless and signed with a key derived
- * from the client secret, so they survive a restart. Changing OAUTH_CLIENT_SECRET revokes them all.
+ * Client IDs of registered clients and all tokens are signed with a key derived from the client
+ * secret, so they survive a restart. Changing OAUTH_CLIENT_SECRET revokes them all. Tokens are
+ * also bound to this server's MCP URL, and refresh tokens work once each: the GrantStore keeps
+ * one small record per sign-in to rotate them and to spot a replayed one.
  */
 export class SingleClientOAuthProvider implements OAuthServerProvider {
   readonly clientsStore: OAuthRegisteredClientsStore;
   private readonly codes = new Map<string, PendingCode>();
   private readonly signingKey: Buffer;
   private readonly clientId: string;
+  private readonly audience: string;
+  private readonly grants: GrantStore;
   private readonly approvalPasswordHash?: Buffer;
   private readonly now: () => number;
   /** Times of recent wrong passwords, per client IP, oldest IP first. */
   private readonly failedApprovals = new Map<string, number[]>();
 
-  constructor({ clientId, clientSecret, approvalPassword, now = Date.now }: OAuthProviderOptions) {
+  constructor({ clientId, clientSecret, resource, stateFile, approvalPassword, now = Date.now }: OAuthProviderOptions) {
     this.clientId = clientId;
+    this.audience = resource.href;
     this.now = now;
+    this.grants = new GrantStore(now, stateFile);
     // The label comes from the project this server started in. Keep it, or every token and
     // registered client issued by an existing deployment stops working.
     this.signingKey = createHash("sha256").update(`flomo-connector token key\0${clientSecret}`).digest();
@@ -96,7 +118,8 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     if (client.client_id !== this.clientId && !this.approve(res)) {
       return;
     }
-    this.dropExpiredCodes();
+    this.checkResource(params.resource);
+    this.dropOldCodes();
     const code = randomBytes(32).toString("base64url");
     this.codes.set(code, {
       clientId: client.client_id,
@@ -123,29 +146,55 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     authorizationCode: string,
     _codeVerifier?: string,
     redirectUri?: string,
+    resource?: URL,
   ): Promise<OAuthTokens> {
     const pending = this.getCode(client, authorizationCode);
     this.codes.delete(authorizationCode);
     if (redirectUri !== undefined && redirectUri !== pending.redirectUri) {
       throw new InvalidGrantError("redirect_uri does not match the authorization request");
     }
-    return this.issueTokens(client.client_id, pending.scopes);
+    this.checkResource(resource);
+    const gid = randomBytes(12).toString("base64url");
+    const tokens = this.issueTokens(client.client_id, pending.scopes, gid, 0);
+    this.grants.start(gid, this.refreshExpiresAt());
+    return tokens;
   }
 
-  async exchangeRefreshToken(client: OAuthClientInformationFull, refreshToken: string): Promise<OAuthTokens> {
+  async exchangeRefreshToken(
+    client: OAuthClientInformationFull,
+    refreshToken: string,
+    _scopes?: string[],
+    resource?: URL,
+  ): Promise<OAuthTokens> {
+    this.checkResource(resource);
     const payload = this.readToken(refreshToken, "refresh");
-    if (!payload || payload.cid !== client.client_id) {
+    if (!payload || payload.cid !== client.client_id || payload.gen === undefined) {
       throw new InvalidGrantError("Invalid refresh token");
     }
-    return this.issueTokens(client.client_id, payload.scp);
+    const check = this.grants.refresh(payload.gid, payload.gen, this.refreshExpiresAt());
+    if (!check.ok) {
+      throw new InvalidGrantError("Refresh token was already used or revoked; sign in again");
+    }
+    return this.issueTokens(client.client_id, payload.scp, payload.gid, check.gen);
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const payload = this.readToken(token, "access");
-    if (!payload || !(payload.cid === this.clientId || this.registeredClient(payload.cid))) {
+    if (
+      !payload ||
+      !(payload.cid === this.clientId || this.registeredClient(payload.cid)) ||
+      !this.grants.isActive(payload.gid)
+    ) {
       throw new InvalidTokenError("Invalid or expired access token");
     }
-    return { token, clientId: payload.cid, scopes: payload.scp, expiresAt: payload.exp };
+    return { token, clientId: payload.cid, scopes: payload.scp, expiresAt: payload.exp, resource: new URL(payload.aud) };
+  }
+
+  /** Refuses a resource indicator (RFC 8707) that names another server. */
+  private checkResource(resource: URL | undefined): void {
+    if (resource !== undefined && !sameResource(resource, this.audience)) {
+      throw new InvalidTargetError(`This server only issues tokens for ${this.audience}`);
+    }
   }
 
   /**
@@ -258,22 +307,32 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     return pending;
   }
 
-  private dropExpiredCodes(): void {
+  /** Drops expired codes, then the oldest ones, so there is room for one more. */
+  private dropOldCodes(): void {
     const now = this.now();
     for (const [code, pending] of this.codes) {
       if (pending.expiresAt <= now) {
         this.codes.delete(code);
       }
     }
+    for (const code of this.codes.keys()) {
+      if (this.codes.size < MAX_PENDING_CODES) break;
+      this.codes.delete(code);
+    }
   }
 
-  private issueTokens(clientId: string, scopes: string[]): OAuthTokens {
+  private refreshExpiresAt(): number {
+    return (Math.floor(this.now() / 1000) + REFRESH_TOKEN_TTL_SECONDS) * 1000;
+  }
+
+  private issueTokens(clientId: string, scopes: string[], gid: string, gen: number): OAuthTokens {
     const nowSeconds = Math.floor(this.now() / 1000);
+    const common = { aud: this.audience, cid: clientId, scp: scopes, gid };
     return {
-      access_token: this.signToken({ typ: "access", cid: clientId, scp: scopes, exp: nowSeconds + ACCESS_TOKEN_TTL_SECONDS }),
+      access_token: this.signToken({ typ: "access", ...common, exp: nowSeconds + ACCESS_TOKEN_TTL_SECONDS }),
       token_type: "Bearer",
       expires_in: ACCESS_TOKEN_TTL_SECONDS,
-      refresh_token: this.signToken({ typ: "refresh", cid: clientId, scp: scopes, exp: nowSeconds + REFRESH_TOKEN_TTL_SECONDS }),
+      refresh_token: this.signToken({ typ: "refresh", ...common, gen, exp: nowSeconds + REFRESH_TOKEN_TTL_SECONDS }),
       ...(scopes.length > 0 ? { scope: scopes.join(" ") } : {}),
     };
   }
@@ -300,6 +359,9 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     }
     if (
       payload.typ !== typ ||
+      payload.aud !== this.audience ||
+      typeof payload.gid !== "string" ||
+      (typ === "refresh" && (typeof payload.gen !== "number" || !Number.isInteger(payload.gen) || payload.gen < 0)) ||
       typeof payload.cid !== "string" ||
       !Array.isArray(payload.scp) ||
       typeof payload.exp !== "number" ||
@@ -307,7 +369,15 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     ) {
       return undefined;
     }
-    return { typ: payload.typ, cid: payload.cid, scp: payload.scp.map(String), exp: payload.exp };
+    return {
+      typ: payload.typ,
+      aud: payload.aud,
+      cid: payload.cid,
+      scp: payload.scp.map(String),
+      exp: payload.exp,
+      gid: payload.gid,
+      ...(typ === "refresh" ? { gen: payload.gen } : {}),
+    };
   }
 
   private sign(body: string): string {
@@ -317,6 +387,13 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
 
 function sha256(value: string): Buffer {
   return createHash("sha256").update(value).digest();
+}
+
+/** Compares a resource indicator with the MCP URL, ignoring a trailing slash. */
+function sameResource(resource: URL, audience: string): boolean {
+  if (resource.search || resource.hash) return false;
+  const trim = (url: URL) => `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  return trim(resource) === trim(new URL(audience));
 }
 
 function safeEqual(a: string, b: string): boolean {

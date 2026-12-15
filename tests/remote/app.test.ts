@@ -1,4 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,7 +10,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { EnvConfig } from "../../src/lib.js";
 import { createApp, trustProxy } from "../../src/remote/app.js";
 import { loadConnectorConfig } from "../../src/remote/config.js";
-import { ACCESS_TOKEN_TTL_SECONDS, CLAUDE_REDIRECT_URI } from "../../src/remote/oauth.js";
+import { REFRESH_GRACE_MS } from "../../src/remote/grants.js";
+import { ACCESS_TOKEN_TTL_SECONDS, CLAUDE_REDIRECT_URI, MAX_PENDING_CODES, SingleClientOAuthProvider } from "../../src/remote/oauth.js";
+import type { Response as ExpressResponse } from "express";
 
 const CLIENT_ID = "test-client";
 const CLIENT_SECRET = "s".repeat(40);
@@ -140,6 +145,144 @@ describe("OAuth flow", () => {
 
     clock += (ACCESS_TOKEN_TTL_SECONDS + 1) * 1000;
     expect((await callMcp(next.access_token)).status).toBe(401);
+  });
+});
+
+describe("refresh token rotation", () => {
+  it("lets each refresh token work once and revokes the sign-in when an old one comes back", async () => {
+    const first = await signIn();
+    const second = await refresh(first.refresh_token);
+    const third = await refresh(second.refresh_token);
+    expect((await callMcp(third.access_token)).status).toBe(200);
+
+    // The first refresh token was replaced twice: whoever presents it has a stolen copy.
+    const replay = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token });
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toMatchObject({ error: "invalid_grant" });
+
+    // Everything issued for that sign-in stops working, the newest tokens included.
+    expect((await callMcp(third.access_token)).status).toBe(401);
+    expect((await token({ grant_type: "refresh_token", refresh_token: third.refresh_token })).status).toBe(400);
+
+    // Other sign-ins are not affected.
+    const other = await signIn();
+    expect((await callMcp(other.access_token)).status).toBe(200);
+  });
+
+  it("accepts a retry of the refresh token it just replaced, for a short while", async () => {
+    const first = await signIn();
+    await refresh(first.refresh_token);
+    const retried = await refresh(first.refresh_token);
+    expect((await callMcp(retried.access_token)).status).toBe(200);
+    // The retry's refresh token carries on the sign-in as usual.
+    const next = await refresh(retried.refresh_token);
+    expect((await callMcp(next.access_token)).status).toBe(200);
+  });
+
+  it("treats the replaced refresh token as a replay once the grace period is over", async () => {
+    const first = await signIn();
+    const second = await refresh(first.refresh_token);
+    clock += REFRESH_GRACE_MS + 1;
+    expect((await token({ grant_type: "refresh_token", refresh_token: first.refresh_token })).status).toBe(400);
+    expect((await callMcp(second.access_token)).status).toBe(401);
+  });
+
+  it("keeps sign-ins across restarts with STATE_FILE, and refuses ones it doesn't know", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flomo-remote-"));
+    const stateFile = join(dir, "state", "grants.json");
+    try {
+      await new Promise((resolve) => server.close(resolve));
+      await start({ STATE_FILE: stateFile });
+      const first = await signIn();
+      const second = await refresh(first.refresh_token);
+      expect(JSON.parse(readFileSync(stateFile, "utf8"))).toMatchObject({ version: 1 });
+
+      await new Promise((resolve) => server.close(resolve));
+      await start({ STATE_FILE: stateFile });
+      clock += REFRESH_GRACE_MS + 1;
+      // The replay is still recognised after the restart...
+      expect((await token({ grant_type: "refresh_token", refresh_token: first.refresh_token })).status).toBe(400);
+      expect((await callMcp(second.access_token)).status).toBe(401);
+
+      // ...and a sign-in the file has never seen is refused.
+      await new Promise((resolve) => server.close(resolve));
+      await start();
+      const elsewhere = await signIn();
+      await new Promise((resolve) => server.close(resolve));
+      await start({ STATE_FILE: stateFile });
+      expect((await callMcp(elsewhere.access_token)).status).toBe(401);
+      expect((await token({ grant_type: "refresh_token", refresh_token: elsewhere.refresh_token })).status).toBe(400);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("token audience", () => {
+  it("refuses tokens issued by another server that shares the client secret", async () => {
+    const tokens = await signIn();
+    await new Promise((resolve) => server.close(resolve));
+    await start({ PUBLIC_URL: "http://127.0.0.1" });
+    expect((await callMcp(tokens.access_token)).status).toBe(401);
+    const res = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, resource: "http://127.0.0.1/mcp" });
+    expect(res.status).toBe(400);
+  });
+
+  it("refuses a resource indicator that names another server", async () => {
+    const { challenge } = pkce();
+    const res = await fetch(authorizeUrl({ code_challenge: challenge, resource: "https://other.example/mcp" }), { redirect: "manual" });
+    const location = res.headers.get("location");
+    expect(location === null ? null : new URL(location).searchParams.get("code")).toBeNull();
+    if (location !== null) {
+      expect(new URL(location).searchParams.get("error")).toBe("invalid_target");
+    }
+
+    const { code, verifier } = await authorize();
+    const exchange = await token({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: CLAUDE_REDIRECT_URI,
+      resource: "https://other.example/mcp",
+    });
+    expect(exchange.status).toBe(400);
+    expect(await exchange.json()).toMatchObject({ error: "invalid_target" });
+
+    const tokens = await signIn();
+    const refreshed = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, resource: "https://other.example/mcp" });
+    expect(refreshed.status).toBe(400);
+    // A trailing slash on the right URL is fine.
+    const ok = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, resource: "http://localhost/mcp/" });
+    expect(ok.status).toBe(200);
+  });
+});
+
+describe("pending authorization codes", () => {
+  // The SDK rate-limits /authorize per IP, so this talks to the provider directly.
+  it("keeps at most a fixed number, dropping the oldest", async () => {
+    const provider = new SingleClientOAuthProvider({
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      resource: new URL("http://localhost/mcp"),
+      now: () => clock,
+    });
+    const client = (await provider.clientsStore.getClient(CLIENT_ID))!;
+    const issue = async (): Promise<string> => {
+      let location = "";
+      const res = { redirect: (_status: number, url: string) => void (location = url) } as unknown as ExpressResponse;
+      await provider.authorize(client, { codeChallenge: "c".repeat(43), redirectUri: CLAUDE_REDIRECT_URI, scopes: [] }, res);
+      return new URL(location).searchParams.get("code") ?? "";
+    };
+
+    const oldest = await issue();
+    const second = await issue();
+    for (let i = 0; i < MAX_PENDING_CODES - 1; i++) {
+      await issue();
+    }
+    const newest = await issue();
+    await expect(provider.challengeForAuthorizationCode(client, oldest)).rejects.toThrow(/authorization code/);
+    await expect(provider.challengeForAuthorizationCode(client, second)).rejects.toThrow(/authorization code/);
+    await expect(provider.challengeForAuthorizationCode(client, newest)).resolves.toBe("c".repeat(43));
   });
 });
 
@@ -285,6 +428,12 @@ describe("config", () => {
     expect(() => loadConnectorConfig({ ...valid, OAUTH_APPROVAL_PASSWORD: "short" })).toThrow(/12/);
     expect(loadConnectorConfig(valid).oauthApprovalPassword).toBeUndefined();
   });
+
+  it("listens on loopback unless HOST says otherwise", () => {
+    const valid = { PUBLIC_URL: "https://flomo.example.com", OAUTH_CLIENT_ID: "id", OAUTH_CLIENT_SECRET: CLIENT_SECRET };
+    expect(loadConnectorConfig(valid).host).toBe("127.0.0.1");
+    expect(loadConnectorConfig({ ...valid, HOST: "0.0.0.0" }).host).toBe("0.0.0.0");
+  });
 });
 
 async function register(): Promise<{ client_id: string; client_secret?: string; token_endpoint_auth_method: string; redirect_uris: string[] }> {
@@ -372,6 +521,12 @@ async function signIn(options: { basic?: boolean } = {}) {
   );
   expect(res.status).toBe(200);
   return (await res.json()) as { access_token: string; refresh_token: string; token_type: string; expires_in: number };
+}
+
+async function refresh(refreshToken: string): Promise<{ access_token: string; refresh_token: string }> {
+  const res = await token({ grant_type: "refresh_token", refresh_token: refreshToken });
+  expect(res.status).toBe(200);
+  return (await res.json()) as { access_token: string; refresh_token: string };
 }
 
 function callMcp(accessToken: string): Promise<Response> {

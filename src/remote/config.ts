@@ -11,6 +11,8 @@ export interface ConnectorConfig {
   oauthApprovalPassword?: string;
   /** Express "trust proxy" setting: how many reverse proxies sit in front of the app. */
   trustProxy: number;
+  /** File that keeps sign-in records (refresh token rotation) across restarts. */
+  stateFile?: string;
 }
 
 const MIN_SECRET_LENGTH = 32;
@@ -31,12 +33,14 @@ export function loadConnectorConfig(env: NodeJS.ProcessEnv = process.env): Conne
   return {
     publicUrl,
     mcpUrl: new URL("/mcp", publicUrl),
-    host: env.HOST?.trim() || "0.0.0.0",
+    // Loopback by default: the app expects a reverse proxy on the same host. Docker sets 0.0.0.0.
+    host: env.HOST?.trim() || "127.0.0.1",
     port: parseInteger(env.PORT, 8787, "PORT"),
     oauthClientId,
     oauthClientSecret,
     oauthApprovalPassword,
     trustProxy: parseInteger(env.TRUST_PROXY, 1, "TRUST_PROXY", 0),
+    stateFile: env.STATE_FILE?.trim() || undefined,
   };
 }
 

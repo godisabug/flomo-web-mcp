@@ -20,6 +20,8 @@ export function createApp({ connector, flomo, clients, now }: AppOptions): expre
   const provider = new SingleClientOAuthProvider({
     clientId: connector.oauthClientId,
     clientSecret: connector.oauthClientSecret,
+    resource: connector.mcpUrl,
+    stateFile: connector.stateFile,
     approvalPassword: connector.oauthApprovalPassword,
     now,
   });
