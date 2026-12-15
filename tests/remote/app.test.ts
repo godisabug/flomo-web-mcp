@@ -230,12 +230,45 @@ describe("refresh token rotation", () => {
 
 describe("token audience", () => {
   it("refuses tokens issued by another server that shares the client secret", async () => {
-    const tokens = await signIn();
-    await new Promise((resolve) => server.close(resolve));
-    await start({ PUBLIC_URL: "http://127.0.0.1" });
-    expect((await callMcp(tokens.access_token)).status).toBe(401);
-    const res = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, resource: "http://127.0.0.1/mcp" });
-    expect(res.status).toBe(400);
+    const dir = mkdtempSync(join(tmpdir(), "flomo-remote-"));
+    const shared = { STATE_FILE: join(dir, "state.json") };
+    try {
+      await new Promise((resolve) => server.close(resolve));
+      await start(shared);
+      const tokens = await signIn();
+
+      // Same URL, same sign-in records: the tokens still work after a restart...
+      await new Promise((resolve) => server.close(resolve));
+      await start(shared);
+      expect((await callMcp(tokens.access_token)).status).toBe(200);
+
+      // ...so only the audience can be what refuses them at another URL.
+      await new Promise((resolve) => server.close(resolve));
+      await start({ ...shared, PUBLIC_URL: "http://127.0.0.1" });
+      expect((await callMcp(tokens.access_token)).status).toBe(401);
+      const res = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, resource: "http://127.0.0.1/mcp" });
+      expect(res.status).toBe(400);
+      const plain = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+      expect(plain.status).toBe(400);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("issues the flomo scope when none is asked for, and refuses any other", async () => {
+    const { verifier, challenge } = pkce();
+    const params = new URL(authorizeUrl({ code_challenge: challenge }));
+    params.searchParams.delete("scope");
+    const res = await fetch(params, { redirect: "manual" });
+    const code = new URL(res.headers.get("location") ?? "").searchParams.get("code") ?? "";
+    const exchanged = await token({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI });
+    const tokens = (await exchanged.json()) as { access_token: string; scope?: string };
+    expect(tokens.scope).toBe("flomo");
+    expect((await callMcp(tokens.access_token)).status).toBe(200);
+
+    const other = await fetch(authorizeUrl({ code_challenge: pkce().challenge, scope: "read" }), { redirect: "manual" });
+    const location = other.headers.get("location");
+    expect(location === null ? null : new URL(location).searchParams.get("code")).toBeNull();
   });
 
   it("refuses a resource indicator that names another server", async () => {

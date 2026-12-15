@@ -10,6 +10,9 @@ import { GrantStore } from "./grants.js";
 /** The one redirect URI that claude.ai, Claude Desktop, Claude mobile and Claude Duet use. */
 export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 
+/** The one scope this server has: full use of the flomo tools. */
+export const FLOMO_SCOPE = "flomo";
+
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -131,13 +134,17 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
       return;
     }
     this.checkResource(params.resource);
+    const scopes = params.scopes?.length ? params.scopes : [FLOMO_SCOPE];
+    if (scopes.some((scope) => scope !== FLOMO_SCOPE)) {
+      throw new InvalidScopeError(`The only scope is ${FLOMO_SCOPE}`);
+    }
     // Signed and stateless: anyone may ask the pre-registered client for codes without a secret,
     // so a server-side pool of them could be filled to push out the owner's code.
     const code = this.signCode({
       clientId: client.client_id,
       codeChallenge: params.codeChallenge,
       redirectUri: params.redirectUri,
-      scopes: params.scopes ?? [],
+      scopes,
       expiresAt: this.now() + CODE_TTL_MS,
       nonce: randomBytes(12).toString("base64url"),
     });

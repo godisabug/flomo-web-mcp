@@ -5,7 +5,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createFlomoClients, createFlomoMcpServer, type EnvConfig, type FlomoClients } from "../lib.js";
 import type { ConnectorConfig } from "./config.js";
-import { SingleClientOAuthProvider } from "./oauth.js";
+import { FLOMO_SCOPE, SingleClientOAuthProvider } from "./oauth.js";
 
 export interface AppOptions {
   connector: ConnectorConfig;
@@ -44,14 +44,14 @@ export function createApp({ connector, flomo, clients, now }: AppOptions): expre
       provider,
       issuerUrl: connector.publicUrl,
       resourceServerUrl: connector.mcpUrl,
-      scopesSupported: ["flomo"],
+      scopesSupported: [FLOMO_SCOPE],
       resourceName: "flomo",
       // The provider assigns signed client IDs itself.
       clientRegistrationOptions: { clientIdGeneration: false },
     }),
   );
 
-  const auth = requireBearerAuth({ verifier: provider, resourceMetadataUrl });
+  const auth = requireBearerAuth({ verifier: provider, requiredScopes: [FLOMO_SCOPE], resourceMetadataUrl });
 
   app.post("/mcp", auth, express.json({ limit: "1mb" }), async (req: Request, res: Response) => {
     const server = createFlomoMcpServer(flomo, flomoClients);
