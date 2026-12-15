@@ -289,6 +289,36 @@ describe("authorization codes", () => {
   });
 });
 
+describe("authorization codes across servers", () => {
+  it("refuses a code from another instance or from before a restart", async () => {
+    const { code, verifier } = await authorize();
+    await new Promise((resolve) => server.close(resolve));
+    await start();
+    const res = await token({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_grant" });
+  });
+});
+
+describe("HTTP Basic client authentication", () => {
+  it("reads a form-encoded space in the client ID", async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await start({ OAUTH_CLIENT_ID: "my claude" });
+    const { verifier, challenge } = pkce();
+    const auth = await fetch(authorizeUrl({ client_id: "my claude", code_challenge: challenge }), { redirect: "manual" });
+    const code = new URL(auth.headers.get("location") ?? "").searchParams.get("code") ?? "";
+    const res = await fetch(`${base}/token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${Buffer.from(`my+claude:${CLIENT_SECRET}`).toString("base64")}`,
+      },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI }),
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
 describe("error handling", () => {
   it("answers a malformed MCP body with a parse error and keeps its text out of the logs", async () => {
     const tokens = await signIn();

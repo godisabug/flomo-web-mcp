@@ -123,8 +123,8 @@ function acceptBasicClientAuth(req: Request, _res: Response, next: NextFunction)
       try {
         req.body = {
           ...body,
-          client_id: decodeURIComponent(decoded.slice(0, separator)),
-          client_secret: decodeURIComponent(decoded.slice(separator + 1)),
+          client_id: formDecode(decoded.slice(0, separator)),
+          client_secret: formDecode(decoded.slice(separator + 1)),
         };
       } catch {
         // Malformed percent-encoding: leave the request alone and let the token endpoint reject it.
@@ -132,6 +132,11 @@ function acceptBasicClientAuth(req: Request, _res: Response, next: NextFunction)
     }
   }
   next();
+}
+
+/** RFC 6749 appendix B: credentials in Basic are form-encoded, so "+" stands for a space. */
+function formDecode(value: string): string {
+  return decodeURIComponent(value.replace(/\+/g, " "));
 }
 
 const privateAddresses = new BlockList();

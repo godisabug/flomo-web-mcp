@@ -88,6 +88,12 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   /** Nonces of redeemed codes and when the code expires, oldest first. */
   private readonly usedCodes = new Map<string, number>();
   private readonly signingKey: Buffer;
+  /**
+   * Signs authorization codes only. Random per process: a code lives five minutes and is used in
+   * seconds, so a restart may cost a sign-in in progress, but no other instance (even one sharing
+   * the client secret) and no restarted one (which has forgotten which codes were used) accepts it.
+   */
+  private readonly codeKey = randomBytes(32);
   private readonly clientId: string;
   private readonly audience: string;
   private readonly grants: GrantStore;
@@ -310,13 +316,13 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
 
   private signCode(pending: PendingCode): string {
     const body = Buffer.from(JSON.stringify(pending)).toString("base64url");
-    return `${body}.${this.sign(`code\0${body}`)}`;
+    return `${body}.${this.signCodeBody(body)}`;
   }
 
   private getCode(client: OAuthClientInformationFull, code: string): PendingCode {
     const invalid = new InvalidGrantError("Invalid or expired authorization code");
     const [body, signature, extra] = code.split(".");
-    if (!body || !signature || extra !== undefined || !safeEqual(signature, this.sign(`code\0${body}`))) {
+    if (!body || !signature || extra !== undefined || !safeEqual(signature, this.signCodeBody(body))) {
       throw invalid;
     }
     let pending: Partial<PendingCode>;
@@ -338,6 +344,10 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
       throw invalid;
     }
     return { ...(pending as PendingCode), scopes: pending.scopes.map(String) };
+  }
+
+  private signCodeBody(body: string): string {
+    return createHmac("sha256", this.codeKey).update(body).digest("base64url");
   }
 
   private markCodeUsed(pending: PendingCode): void {
