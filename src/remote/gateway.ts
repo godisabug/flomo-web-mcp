@@ -83,10 +83,13 @@ export function createGateway(options: GatewayOptions): { proxy: HttpServer; rel
   });
 
   proxy.on("connect", (req, client: Socket, head: Buffer) => {
+    // The HTTP server stops handling this socket's errors once it emits "connect". Handle them
+    // here at once: a client that resets during the lookup below would otherwise crash the process.
+    client.on("error", () => client.destroy());
     const target = parseTarget(req.url ?? "");
     const deny = (reason: string) => {
       log({ event: "denied", target: req.url, reason });
-      client.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      if (!client.destroyed) client.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     };
     if (!target) return deny("bad target");
     if (target.port !== allowPort) return deny("port not allowed");
@@ -94,6 +97,7 @@ export function createGateway(options: GatewayOptions): { proxy: HttpServer; rel
 
     lookup(target.host).then(
       (addresses) => {
+        if (client.destroyed) return;
         if (addresses.length === 0 || !addresses.every((entry) => isPublic(entry.address))) {
           return deny("resolves to a non-public address");
         }

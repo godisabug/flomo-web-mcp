@@ -75,6 +75,34 @@ describe("outbound proxy", () => {
     socket.destroy();
   });
 
+  it("keeps running when a client resets while its host is being looked up", async () => {
+    const slow = createGateway({
+      allowHosts: ["flomoapp.com"],
+      allowPort: echoPort,
+      upstream: { host: "127.0.0.1", port: echoPort },
+      lookup: () => new Promise((resolve) => setTimeout(() => resolve([{ address: "127.0.0.1", family: 4 }]), 100)),
+      isPublicAddress: (address) => address === "127.0.0.1",
+    });
+    slow.proxy.listen(0, "127.0.0.1");
+    await once(slow.proxy, "listening");
+    const port = (slow.proxy.address() as AddressInfo).port;
+    try {
+      const early = connect(port, "127.0.0.1");
+      await once(early, "connect");
+      early.write(`CONNECT flomoapp.com:${echoPort} HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      early.resetAndDestroy();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const { socket, reply } = await send(port, `CONNECT flomoapp.com:${echoPort} HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n`);
+      expect(reply).toMatch(/^HTTP\/1\.1 200/);
+      socket.destroy();
+    } finally {
+      slow.proxy.close();
+      slow.relay.close();
+    }
+  });
+
   it("refuses plain HTTP proxy requests", async () => {
     const { socket, reply } = await send(proxyPort, "GET http://flomoapp.com/ HTTP/1.1\r\nHost: flomoapp.com\r\n\r\n");
     expect(reply).toMatch(/^HTTP\/1\.1 403/);
