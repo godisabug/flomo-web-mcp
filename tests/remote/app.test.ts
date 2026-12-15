@@ -1,0 +1,387 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { EnvConfig } from "../../src/lib.js";
+import { createApp, trustProxy } from "../../src/remote/app.js";
+import { loadConnectorConfig } from "../../src/remote/config.js";
+import { ACCESS_TOKEN_TTL_SECONDS, CLAUDE_REDIRECT_URI } from "../../src/remote/oauth.js";
+
+const CLIENT_ID = "test-client";
+const CLIENT_SECRET = "s".repeat(40);
+const APPROVAL_PASSWORD = "correct horse battery";
+
+const flomo: EnvConfig = {
+  userAgent: "test-agent",
+  baseUrl: "https://flomoapp.com",
+  webBaseUrl: "https://v.flomoapp.com",
+  timezone: "Asia/Shanghai",
+  logLevel: "error",
+};
+
+let server: Server;
+let base: string;
+let clock: number;
+
+async function start(env: Record<string, string> = {}): Promise<void> {
+  const connector = loadConnectorConfig({
+    PUBLIC_URL: "http://localhost",
+    OAUTH_CLIENT_ID: CLIENT_ID,
+    OAUTH_CLIENT_SECRET: CLIENT_SECRET,
+    ...env,
+  });
+  const app = createApp({ connector, flomo, now: () => clock });
+  server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+beforeEach(async () => {
+  clock = Date.now();
+  await start();
+});
+
+afterEach(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+describe("discovery", () => {
+  it("answers an unauthenticated MCP call with 401 and a resource_metadata pointer", async () => {
+    const res = await fetch(`${base}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain(
+      'resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp"',
+    );
+  });
+
+  it("serves protected resource and authorization server metadata without registration", async () => {
+    const resource = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+    expect(resource).toMatchObject({ resource: "http://localhost/mcp", authorization_servers: ["http://localhost/"] });
+
+    const as = (await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json()) as Record<string, unknown>;
+    expect(as).toMatchObject({
+      issuer: "http://localhost/",
+      authorization_endpoint: "http://localhost/authorize",
+      token_endpoint: "http://localhost/token",
+      code_challenge_methods_supported: ["S256"],
+    });
+    expect(as.registration_endpoint).toBeUndefined();
+  });
+
+  it("answers the health check without a token", async () => {
+    expect((await fetch(`${base}/healthz`)).status).toBe(200);
+  });
+});
+
+describe("OAuth flow", () => {
+  it("issues tokens for the configured client and serves the flomo tools with them", async () => {
+    const tokens = await signIn();
+    expect(tokens.token_type).toBe("Bearer");
+    expect(tokens.expires_in).toBe(ACCESS_TOKEN_TTL_SECONDS);
+
+    const client = new Client({ name: "connector-test", version: "0.0.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${tokens.access_token}` } },
+    });
+    try {
+      await client.connect(transport);
+      const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
+      expect(names).toEqual(["create_note", "get_note", "list_notes", "list_tags", "ping", "random_note", "search_notes", "sync_notes"]);
+      const ping = await client.callTool({ name: "ping", arguments: {} });
+      expect(JSON.stringify(ping.content)).toContain('\\"ok\\":true');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("accepts the client secret through HTTP Basic too", async () => {
+    const tokens = await signIn({ basic: true });
+    expect(tokens.access_token).toBeTruthy();
+  });
+
+  it("rejects a wrong client secret", async () => {
+    const { code, verifier } = await authorize();
+    const res = await token({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI }, "wrong-secret");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_client" });
+  });
+
+  it("rejects a wrong PKCE verifier and a reused code", async () => {
+    const { code, verifier } = await authorize();
+    const bad = await token({ grant_type: "authorization_code", code, code_verifier: "x".repeat(43), redirect_uri: CLAUDE_REDIRECT_URI });
+    expect(bad.status).toBe(400);
+
+    const ok = await token({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI });
+    expect(ok.status).toBe(200);
+    const reused = await token({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI });
+    expect(reused.status).toBe(400);
+  });
+
+  it("refuses an unknown client and an unregistered redirect URI", async () => {
+    const { challenge } = pkce();
+    const unknown = await fetch(authorizeUrl({ client_id: "someone-else", code_challenge: challenge }), { redirect: "manual" });
+    expect(unknown.status).toBe(400);
+    const elsewhere = await fetch(authorizeUrl({ redirect_uri: "https://evil.example/cb", code_challenge: challenge }), { redirect: "manual" });
+    expect(elsewhere.status).toBe(400);
+  });
+
+  it("refreshes tokens and rejects expired or tampered access tokens", async () => {
+    const tokens = await signIn();
+    const refreshed = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+    expect(refreshed.status).toBe(200);
+    const next = (await refreshed.json()) as { access_token: string };
+
+    expect((await callMcp(next.access_token)).status).toBe(200);
+    expect((await callMcp(`${next.access_token}x`)).status).toBe(401);
+    expect((await callMcp(tokens.refresh_token)).status).toBe(401);
+
+    clock += (ACCESS_TOKEN_TTL_SECONDS + 1) * 1000;
+    expect((await callMcp(next.access_token)).status).toBe(401);
+  });
+});
+
+describe("dynamic client registration", () => {
+  beforeEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await start({ OAUTH_APPROVAL_PASSWORD: APPROVAL_PASSWORD });
+  });
+
+  it("advertises the registration endpoint", async () => {
+    const as = (await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json()) as Record<string, unknown>;
+    expect(as.registration_endpoint).toBe("http://localhost/register");
+    expect(as.token_endpoint_auth_methods_supported).toContain("none");
+  });
+
+  it("registers a public client for Claude's callback only", async () => {
+    const client = await register();
+    expect(client.client_id).toMatch(/^dcr\./);
+    expect(client.token_endpoint_auth_method).toBe("none");
+    expect(client.client_secret).toBeUndefined();
+    expect(client.redirect_uris).toEqual([CLAUDE_REDIRECT_URI]);
+
+    const elsewhere = await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ redirect_uris: ["https://evil.example/cb"], client_name: "x" }),
+    });
+    expect(elsewhere.status).toBe(400);
+    expect(await elsewhere.json()).toMatchObject({ error: "invalid_client_metadata" });
+  });
+
+  it("asks for the approval password before issuing a code, then serves the tools", async () => {
+    const { client_id } = await register();
+    const { verifier, challenge } = pkce();
+
+    const page = await fetch(authorizeUrl({ client_id, code_challenge: challenge }), { redirect: "manual" });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    const html = await page.text();
+    expect(html).toContain('name="password"');
+    expect(html).toContain(`value="${challenge}"`);
+
+    const wrong = await approve(client_id, challenge, "wrong password!");
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers.get("location")).toBeNull();
+
+    const ok = await approve(client_id, challenge, APPROVAL_PASSWORD);
+    expect(ok.status).toBe(302);
+    const location = new URL(ok.headers.get("location") ?? "");
+    expect(`${location.origin}${location.pathname}`).toBe(CLAUDE_REDIRECT_URI);
+    expect(location.searchParams.get("state")).toBe("state-123");
+
+    const res = await fetch(`${base}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id,
+        code: location.searchParams.get("code") ?? "",
+        code_verifier: verifier,
+        redirect_uri: CLAUDE_REDIRECT_URI,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const tokens = (await res.json()) as { access_token: string; refresh_token: string };
+    expect((await callMcp(tokens.access_token)).status).toBe(200);
+
+    const refreshed = await fetch(`${base}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", client_id, refresh_token: tokens.refresh_token }),
+    });
+    expect(refreshed.status).toBe(200);
+  });
+
+  it("locks the form after repeated wrong passwords", async () => {
+    const { client_id } = await register();
+    const { challenge } = pkce();
+    for (let i = 0; i < 10; i++) {
+      expect((await approve(client_id, challenge, `wrong-${i}-password`)).status).toBe(401);
+    }
+    expect((await approve(client_id, challenge, APPROVAL_PASSWORD)).status).toBe(429);
+    clock += 15 * 60 * 1000 + 1;
+    expect((await approve(client_id, challenge, APPROVAL_PASSWORD)).status).toBe(302);
+  });
+
+  it("counts wrong passwords per client IP, as nginx reports it", async () => {
+    const { client_id } = await register();
+    const { challenge } = pkce();
+    // nginx appends the real client address; anything the client sent stays in front of it.
+    const attacker = { "X-Forwarded-For": "198.51.100.7, 203.0.113.5" };
+    for (let i = 0; i < 10; i++) {
+      expect((await approve(client_id, challenge, `wrong-${i}-password`, attacker)).status).toBe(401);
+    }
+    expect((await approve(client_id, challenge, APPROVAL_PASSWORD, attacker)).status).toBe(429);
+    // Claiming to be someone else in the forwarded header doesn't escape the lock...
+    expect((await approve(client_id, challenge, APPROVAL_PASSWORD, { "X-Forwarded-For": "198.51.100.8, 203.0.113.5" })).status).toBe(429);
+    // ...and the owner, at another address, isn't locked out.
+    expect((await approve(client_id, challenge, APPROVAL_PASSWORD, { "X-Forwarded-For": "198.51.100.7" })).status).toBe(302);
+  });
+
+  it("rejects forged client IDs", async () => {
+    const { client_id } = await register();
+    const { challenge } = pkce();
+    const forged = `${client_id.slice(0, -2)}xx`;
+    const res = await fetch(authorizeUrl({ client_id: forged, code_challenge: challenge }), { redirect: "manual" });
+    expect(res.status).toBe(400);
+  });
+
+  it("is off without an approval password", async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await start();
+    const res = await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ redirect_uris: [CLAUDE_REDIRECT_URI] }),
+    });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("trustProxy", () => {
+  it("trusts forwarded addresses only from local or private proxies, up to the hop count", () => {
+    const trust = trustProxy(1);
+    expect(trust("127.0.0.1", 0)).toBe(true);
+    expect(trust("172.19.0.3", 0)).toBe(true);
+    expect(trust("::ffff:10.1.2.3", 0)).toBe(true);
+    expect(trust("::1", 0)).toBe(true);
+    expect(trust("203.0.113.5", 0)).toBe(false);
+    expect(trust("2001:db8::1", 0)).toBe(false);
+    expect(trust("172.19.0.3", 1)).toBe(false);
+    expect(trustProxy(0)("127.0.0.1", 0)).toBe(false);
+  });
+});
+
+describe("config", () => {
+  it("requires https, an origin-only URL and a long secret", () => {
+    const valid = { PUBLIC_URL: "https://flomo.example.com", OAUTH_CLIENT_ID: "id", OAUTH_CLIENT_SECRET: CLIENT_SECRET };
+    expect(loadConnectorConfig(valid).mcpUrl.href).toBe("https://flomo.example.com/mcp");
+    expect(() => loadConnectorConfig({ ...valid, PUBLIC_URL: "http://flomo.example.com" })).toThrow(/https/);
+    expect(() => loadConnectorConfig({ ...valid, PUBLIC_URL: "https://flomo.example.com/x" })).toThrow(/origin/);
+    expect(() => loadConnectorConfig({ ...valid, OAUTH_CLIENT_SECRET: "short" })).toThrow(/32/);
+    expect(() => loadConnectorConfig({ ...valid, OAUTH_APPROVAL_PASSWORD: "short" })).toThrow(/12/);
+    expect(loadConnectorConfig(valid).oauthApprovalPassword).toBeUndefined();
+  });
+});
+
+async function register(): Promise<{ client_id: string; client_secret?: string; token_endpoint_auth_method: string; redirect_uris: string[] }> {
+  const res = await fetch(`${base}/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "Claude",
+      redirect_uris: [CLAUDE_REDIRECT_URI],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "client_secret_post",
+    }),
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as Awaited<ReturnType<typeof register>>;
+}
+
+function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(`${base}/authorize`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+    body: new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: CLAUDE_REDIRECT_URI,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "state-123",
+      scope: "flomo",
+      resource: "http://localhost/mcp",
+      password,
+    }),
+  });
+}
+
+function pkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+}
+
+function authorizeUrl(overrides: Record<string, string>): string {
+  const params = new URLSearchParams({
+    response_type: "code",
+    client_id: CLIENT_ID,
+    redirect_uri: CLAUDE_REDIRECT_URI,
+    code_challenge_method: "S256",
+    state: "state-123",
+    scope: "flomo",
+    resource: "http://localhost/mcp",
+    ...overrides,
+  });
+  return `${base}/authorize?${params}`;
+}
+
+async function authorize(): Promise<{ code: string; verifier: string }> {
+  const { verifier, challenge } = pkce();
+  const res = await fetch(authorizeUrl({ code_challenge: challenge }), { redirect: "manual" });
+  expect(res.status).toBe(302);
+  const location = new URL(res.headers.get("location") ?? "");
+  expect(`${location.origin}${location.pathname}`).toBe(CLAUDE_REDIRECT_URI);
+  expect(location.searchParams.get("state")).toBe("state-123");
+  return { code: location.searchParams.get("code") ?? "", verifier };
+}
+
+function token(params: Record<string, string>, secret = CLIENT_SECRET, basic = false): Promise<Response> {
+  const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
+  const body = new URLSearchParams(params);
+  if (basic) {
+    headers.Authorization = `Basic ${Buffer.from(`${encodeURIComponent(CLIENT_ID)}:${encodeURIComponent(secret)}`).toString("base64")}`;
+  } else {
+    body.set("client_id", CLIENT_ID);
+    body.set("client_secret", secret);
+  }
+  return fetch(`${base}/token`, { method: "POST", headers, body });
+}
+
+async function signIn(options: { basic?: boolean } = {}) {
+  const { code, verifier } = await authorize();
+  const res = await token(
+    { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI, resource: "http://localhost/mcp" },
+    CLIENT_SECRET,
+    options.basic,
+  );
+  expect(res.status).toBe(200);
+  return (await res.json()) as { access_token: string; refresh_token: string; token_type: string; expires_in: number };
+}
+
+function callMcp(accessToken: string): Promise<Response> {
+  return fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  });
+}

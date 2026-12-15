@@ -157,6 +157,10 @@ npm run build
 
 <!-- /shared -->
 
+## 远程连接器（自部署）
+
+想在 claude.ai、Claude 手机端等不能启动本地命令的地方用，可以把同样的工具部署到自己的服务器上，作为 Claude 的自定义连接器（Streamable HTTP + OAuth）。不需要 flomo 会员，登录态只放在你自己的服务器上。部署文件在 [`deploy/docker/`](deploy/docker/)，步骤见 [docs/remote.md](docs/remote.md)。
+
 ## 工作原理
 
 ```mermaid

@@ -1,0 +1,63 @@
+# Run from this folder: cp .env.example .env, fill it in, then docker compose up -d --build
+#
+# Two containers from one image:
+# - server: the remote MCP server. It sits on the "internal" network, which has no route out,
+#   so it can't reach the internet, this host, the LAN or a tailnet directly.
+# - gateway: the only way in and out. It relays the reverse proxy's traffic to the server and runs
+#   an HTTPS proxy that lets the server reach flomo (GATEWAY_ALLOW_HOSTS) and nothing else.
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: flomo-web-mcp-remote:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Node 22 fetch uses HTTPS_PROXY only with this flag. Without it, requests fail
+      # (the network has no route out) instead of bypassing the proxy.
+      NODE_USE_ENV_PROXY: "1"
+      HTTPS_PROXY: http://gateway:3128
+      NO_PROXY: ""
+    networks:
+      - internal
+    mem_limit: 256m
+    memswap_limit: 256m
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  gateway:
+    image: flomo-web-mcp-remote:local
+    pull_policy: never
+    restart: unless-stopped
+    command: ["node", "dist/remote/gateway.js"]
+    environment:
+      GATEWAY_UPSTREAM: server:8787
+      GATEWAY_ALLOW_HOSTS: flomoapp.com
+    # Only a reverse proxy on this host (nginx, Caddy, a tunnel) reaches the app.
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8787}:8787"
+    networks:
+      - internal
+      - egress
+    depends_on:
+      - server
+    mem_limit: 64m
+    memswap_limit: 64m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  internal:
+    # No route out of this network...
+    internal: true
+    driver_opts:
+      # ...and no address for this host on it, so the server can't reach services
+      # listening on the host either (an internal network still gives the host one).
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  egress:
+    driver: bridge
