@@ -49,7 +49,7 @@ openssl rand -hex 32   # 填到 OAUTH_CLIENT_SECRET
 | `OAUTH_APPROVAL_PASSWORD` | 连接密码，至少 12 位。设了才开放动态注册，每次授权都要输入 |
 | `FLOMO_AUTHORIZATION` | flomo Web 登录态 |
 | `FLOMO_TIMEZONE` | 默认 `Asia/Shanghai` |
-| `PORT` / `HOST` | 容器内监听，默认 `8787` / `0.0.0.0` |
+| `PORT` / `HOST` | 监听地址，默认 `8787` / `0.0.0.0`。只在不用 Docker 运行时有效，compose 里固定为 8787，要换宿主机端口请用 `HOST_PORT` |
 | `HOST_PORT` | 宿主机上绑定的端口（只绑 127.0.0.1），默认 `8787`，只给 compose 用 |
 | `TRUST_PROXY` | 前面有几层反向代理，默认 `1`。只认本机或内网代理传来的 `X-Forwarded-For`，用来按 IP 计算连接密码输错次数 |
 
