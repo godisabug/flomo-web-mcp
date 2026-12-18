@@ -157,6 +157,10 @@ Pass credentials and other settings through the `env` block of your MCP client c
 
 <!-- /shared -->
 
+## Remote Connector (Self-Hosted)
+
+To use the same tools where a local command can't run, such as claude.ai or the Claude mobile app, deploy them to your own server as a Claude custom connector (Streamable HTTP with OAuth). No flomo membership is needed, and your flomo session stays on your server. The deployment files are in [`deploy/docker/`](deploy/docker/); the guide, in Chinese, is [docs/remote.md](docs/remote.md).
+
 ## How It Works
 
 ```mermaid
