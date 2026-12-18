@@ -9,6 +9,11 @@ This project follows short Conventional Commit style summaries in Git history.
 ### Added
 
 - Remote connector: `node dist/remote/index.js` serves the same tools over Streamable HTTP with OAuth 2.1 (PKCE, signed tokens bound to the server's MCP URL, one-time refresh tokens that revoke the sign-in when an old one is replayed, optional dynamic client registration for Claude behind a connection password, per-IP lockout after wrong passwords; listens on 127.0.0.1 unless `HOST` is set), so they can be added to Claude as a self-hosted custom connector. `deploy/docker/` holds a Dockerfile and a compose file that run it behind an egress gateway allowing only `flomoapp.com:443` (checked against the TLS server name too); see `docs/remote.md`. The stdio command is unchanged.
+
+## 0.2.2
+
+### Added
+
 - Library entry point: `import { createFlomoMcpServer, createFlomoClients, loadEnv } from "flomo-web-mcp"` lets another program host the same tools, for example over HTTP. `createFlomoMcpServer(config, clients)` accepts shared clients so several servers can use one Session Sync Cache. Type declarations are included. The `flomo-web-mcp` stdio command is unchanged.
 - The package builds itself on install from a Git URL (a new `prepare` script; it skips when `typescript` or `@types/node` isn't installed or there's no `src/`, and `prepack` still builds for `npm pack` and `npm publish`), so a dependent project can pin a commit before a release is published.
 
@@ -19,6 +24,10 @@ This project follows short Conventional Commit style summaries in Git history.
 ### Fixed
 
 - `sync_notes` calls with different options no longer run at the same time: a later one waits for the one in flight and starts from its cache, so a partial sync can't overwrite a fuller cache.
+
+### Maintenance
+
+- Update zod to 4.6.7 and qs to 6.17.1 for security advisories.
 
 ## 0.2.1
 
