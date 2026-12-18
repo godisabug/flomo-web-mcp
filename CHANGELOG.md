@@ -6,6 +6,8 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+## 0.2.2
+
 ### Added
 
 - Library entry point: `import { createFlomoMcpServer, createFlomoClients, loadEnv } from "flomo-web-mcp"` lets another program host the same tools, for example over HTTP. `createFlomoMcpServer(config, clients)` accepts shared clients so several servers can use one Session Sync Cache. Type declarations are included. The `flomo-web-mcp` stdio command is unchanged.
@@ -18,6 +20,10 @@ This project follows short Conventional Commit style summaries in Git history.
 ### Fixed
 
 - `sync_notes` calls with different options no longer run at the same time: a later one waits for the one in flight and starts from its cache, so a partial sync can't overwrite a fuller cache.
+
+### Maintenance
+
+- Update zod to 4.6.7 and qs to 6.17.1 for security advisories.
 
 ## 0.2.1
 
