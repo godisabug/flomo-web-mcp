@@ -6,6 +6,8 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+## 0.2.3
+
 ### Added
 
 - Remote connector: `node dist/remote/index.js` serves the same tools over Streamable HTTP with OAuth 2.1 (PKCE, signed tokens bound to the server's MCP URL, one-time refresh tokens that revoke the sign-in when an old one is replayed, optional dynamic client registration for Claude behind a connection password, per-IP lockout after wrong passwords; listens on 127.0.0.1 unless `HOST` is set), so they can be added to Claude as a self-hosted custom connector. `deploy/docker/` holds a Dockerfile and a compose file that run it behind an egress gateway allowing only `flomoapp.com:443` (checked against the TLS server name too); see `docs/remote.md`. The stdio command is unchanged.
