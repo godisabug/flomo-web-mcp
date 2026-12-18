@@ -6,6 +6,15 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+### Added
+
+- `sync_notes` results add `stopReason`: `end` when the sync read to the end, `max_pages` when it reached `maxPages`.
+
+### Fixed
+
+- `sync_notes` and the refresh in `random_note` no longer report the cache as complete when flomo returns a full page without a position to continue from. That case, and a page whose position does not move forward, now fail with `PARSER_FAILED` and keep the existing cache. Short and empty pages still end the sync normally. This is a shared flomo core change and will be ported to `flomo-web-cli`.
+- A memo created with `create_note` while a sync is running is no longer dropped when that sync finishes. If flomo returns the same memo in that sync, flomo's version is kept. With the remote connector, where sessions share one Session Sync Cache, this could also happen when another session started the sync.
+
 ## 0.2.3
 
 ### Added

@@ -81,17 +81,11 @@ async function loadRandomSource(readClient: FlomoReadClient, refresh: boolean): 
   }
 
   try {
-    const result = await readClient.syncAll();
+    await readClient.syncAll();
     return {
       items: await readClient.listSynced(),
       refresh: { attempted: true, ok: true, fallback: null },
-      status: {
-        synced: true,
-        totalCached: result.totalCached,
-        complete: result.complete,
-        syncedAt: result.syncedAt,
-        ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
-      },
+      status: readClient.getSyncStatus(),
     };
   } catch (error) {
     const status = readClient.getSyncStatus();

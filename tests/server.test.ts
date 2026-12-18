@@ -104,6 +104,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 0,
           pages: 0,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -186,6 +187,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 1,
           pages: 1,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -257,6 +259,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 12,
           pages: 2,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -361,6 +364,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 1,
           pages: 1,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -439,7 +443,7 @@ describe("createFlomoMcpServer", () => {
       async syncAll() {
         syncCalls += 1;
         synced = true;
-        return { mode: "full" as const, removed: 0, synced: 1, totalCached: 1, pages: 1, complete: true, syncedAt };
+        return { mode: "full" as const, removed: 0, synced: 1, totalCached: 1, pages: 1, complete: true, stopReason: "end" as const, syncedAt };
       },
       async searchSynced() { return []; },
       async listSynced() { return [memo]; },
@@ -505,6 +509,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 4,
           pages: 1,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },

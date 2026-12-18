@@ -14,6 +14,9 @@ export interface SyncNotesOptions {
   full?: boolean;
 }
 
+/** Why a sync stopped normally: it read to the end, or it reached its page limit. */
+export type SyncStopReason = "end" | "max_pages";
+
 export interface SyncNotesResult {
   mode: "full" | "incremental";
   /** Memos added or updated by this run. */
@@ -23,6 +26,8 @@ export interface SyncNotesResult {
   totalCached: number;
   pages: number;
   complete: boolean;
+  /** complete is true exactly when this is "end". */
+  stopReason: SyncStopReason;
   syncedAt: string;
   nextCursor?: MemoPageCursor;
 }
