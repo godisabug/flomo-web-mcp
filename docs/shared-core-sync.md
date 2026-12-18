@@ -16,6 +16,8 @@ The two repositories share flomo-facing behavior while retaining different Distr
 | --- | --- | --- |
 | Memo parsing, formatting, media metadata, and strict slug contract | `src/parsers/memoParser.ts`, `src/utils/text.ts` | `tests/parsers.test.ts` |
 | Recent-list ordering and synchronized memo access | `src/clients/flomoReadClient.ts` | `tests/readClient.test.ts` |
+| Sync page walking, incremental merge with deletions, resume cursor, and failure retention | `src/sync/sessionSyncCache.ts` | `tests/sessionSyncCache.test.ts` |
+| MCP only: syncs run one at a time, sharing the last scheduled sync with the same options | `src/sync/sessionSyncCache.ts` | `tests/sessionSyncCache.test.ts` |
 | Safe HTTP errors and cancellation semantics | `src/clients/http.ts` | `tests/httpClient.test.ts` |
 | Created-memo response extraction | `src/clients/flomoWriteClient.ts` | `tests/writeClient.test.ts` |
 | Random selection and hierarchical tag filtering | `src/randomMemo.ts` | `tests/randomMemo.test.ts` |

@@ -1,6 +1,7 @@
 import type { EnvConfig } from "../config/env.js";
 import type { Memo } from "../models/memo.js";
 import { parseMemo } from "../parsers/memoParser.js";
+import { SessionSyncCache, type SyncPage } from "../sync/sessionSyncCache.js";
 import type {
   FlomoReadClient,
   MemoPageCursor,
@@ -8,6 +9,7 @@ import type {
   SyncNotesResult,
   SyncNotesStatus,
 } from "../types/flomo.js";
+import { normalizeBoundedInteger } from "../utils/bounds.js";
 import { FlomoRequestError } from "../utils/errors.js";
 import { parseDateTimeInTimeZone } from "../utils/time.js";
 import { appendQueryString, buildFlomoWebQuery, getFlomoTz } from "./flomoWeb.js";
@@ -16,28 +18,19 @@ import type { FlomoHttpClient } from "./http.js";
 const CACHE_TTL_MS = 45_000;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
-const DEFAULT_SYNC_PAGE_SIZE = 200;
-const MAX_SYNC_PAGE_SIZE = 200;
-const DEFAULT_SYNC_MAX_PAGES = 50;
-const MAX_SYNC_MAX_PAGES = 100;
 const DEFAULT_READ_ENDPOINT = "/api/v1/memo/latest_updated_desc";
 const DEFAULT_SYNC_ENDPOINT = "/api/v1/memo/updated/";
 
 export class BearerFlomoReadClient implements FlomoReadClient {
   private cache?: { expiresAt: number; items: Memo[] };
-  private syncedCache?: {
-    complete: boolean;
-    items: Memo[];
-    syncedAt: string;
-    /** Cursor of the last memo received; the next sync continues after it. */
-    resumeCursor?: MemoPageCursor;
-  };
-  private syncInFlight?: { key: string; promise: Promise<SyncNotesResult> };
+  private readonly syncCache: SessionSyncCache;
 
   constructor(
     private readonly config: EnvConfig,
     private readonly httpClient: FlomoHttpClient,
-  ) {}
+  ) {
+    this.syncCache = new SessionSyncCache((cursor, pageSize) => this.getSyncPage(cursor, pageSize));
+  }
 
   async list(limit = DEFAULT_LIMIT): Promise<Memo[]> {
     const items = await this.getRecentBatch();
@@ -72,87 +65,8 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     return items;
   }
 
-  async syncAll(options: SyncNotesOptions = {}): Promise<SyncNotesResult> {
-    const pageSize = normalizeBoundedInteger(options.pageSize, DEFAULT_SYNC_PAGE_SIZE, MAX_SYNC_PAGE_SIZE);
-    const maxPages = normalizeBoundedInteger(options.maxPages, DEFAULT_SYNC_MAX_PAGES, MAX_SYNC_MAX_PAGES);
-    const full = options.full === true;
-    const key = `${pageSize}:${maxPages}:${full}`;
-    if (this.syncInFlight?.key === key) {
-      return this.syncInFlight.promise;
-    }
-
-    // A sync with other options waits for the one in flight, so it starts from the cache that one
-    // leaves instead of racing it and overwriting a fuller cache with a partial one. This matters
-    // when several MCP servers share one client.
-    const previous = this.syncInFlight?.promise;
-    const run = () => this.runSync(pageSize, maxPages, full);
-    const promise = (previous ? previous.then(run, run) : run()).finally(() => {
-      if (this.syncInFlight?.promise === promise) {
-        this.syncInFlight = undefined;
-      }
-    });
-    this.syncInFlight = { key, promise };
-    return promise;
-  }
-
-  private async runSync(pageSize: number, maxPages: number, full: boolean): Promise<SyncNotesResult> {
-    // The sync endpoint returns every memo changed after the cursor, deletions included, so an
-    // existing cache only needs the changes since its resume cursor.
-    const previous = full ? undefined : this.syncedCache;
-    const bySlug = new Map<string, Memo>(previous?.items.map((item) => [item.slug, item]) ?? []);
-    const upserted = new Set<string>();
-    let removed = 0;
-    let resumeCursor = previous?.resumeCursor;
-    let cursor: MemoPageCursor = resumeCursor ?? { latestUpdatedAt: 0, latestSlug: "" };
-    let complete = false;
-    let pages = 0;
-
-    while (pages < maxPages) {
-      const page = await this.getSyncPage(cursor, pageSize);
-      pages += 1;
-
-      for (const item of page.items) {
-        bySlug.set(item.slug, item);
-        upserted.add(item.slug);
-      }
-      for (const slug of page.deletedSlugs) {
-        upserted.delete(slug);
-        if (bySlug.delete(slug)) {
-          removed += 1;
-        }
-      }
-
-      if (page.nextCursor) {
-        resumeCursor = page.nextCursor;
-      }
-      if (page.rawCount === 0 || page.rawCount < pageSize || !page.nextCursor) {
-        complete = true;
-        break;
-      }
-
-      cursor = page.nextCursor;
-    }
-
-    const syncedAt = new Date().toISOString();
-    const items = [...bySlug.values()];
-    this.syncedCache = {
-      complete,
-      items,
-      syncedAt,
-      resumeCursor,
-    };
-    const nextCursor = complete ? undefined : resumeCursor;
-
-    return {
-      mode: previous ? "incremental" : "full",
-      synced: upserted.size,
-      removed,
-      totalCached: items.length,
-      pages,
-      complete,
-      syncedAt,
-      ...(nextCursor ? { nextCursor } : {}),
-    };
+  syncAll(options: SyncNotesOptions = {}): Promise<SyncNotesResult> {
+    return this.syncCache.sync(options);
   }
 
   async searchSynced(query: string, limit = DEFAULT_LIMIT): Promise<Memo[]> {
@@ -168,30 +82,12 @@ export class BearerFlomoReadClient implements FlomoReadClient {
   }
 
   getSyncStatus(): SyncNotesStatus {
-    if (!this.syncedCache) {
-      return {
-        synced: false,
-        totalCached: 0,
-        complete: false,
-      };
-    }
-
-    return {
-      synced: true,
-      totalCached: this.syncedCache.items.length,
-      complete: this.syncedCache.complete,
-      syncedAt: this.syncedCache.syncedAt,
-      ...(!this.syncedCache.complete && this.syncedCache.resumeCursor
-        ? { nextCursor: this.syncedCache.resumeCursor }
-        : {}),
-    };
+    return this.syncCache.snapshot()?.status ?? { synced: false, totalCached: 0, complete: false };
   }
 
   recordCreated(memo: Memo): void {
     this.cache = undefined;
-    if (this.syncedCache) {
-      this.syncedCache.items = [memo, ...this.syncedCache.items.filter((item) => item.slug !== memo.slug)];
-    }
+    this.syncCache.recordCreated(memo);
   }
 
   private buildReadEndpoint(endpoint: string): string {
@@ -205,12 +101,7 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     return appendQueryString(endpoint, params);
   }
 
-  private async getSyncPage(cursor: MemoPageCursor, pageSize: number): Promise<{
-    items: Memo[];
-    deletedSlugs: string[];
-    rawCount: number;
-    nextCursor?: MemoPageCursor;
-  }> {
+  private async getSyncPage(cursor: MemoPageCursor, pageSize: number): Promise<SyncPage> {
     const endpoint = this.buildSyncEndpoint(this.config.syncEndpoint ?? DEFAULT_SYNC_ENDPOINT, cursor, pageSize);
     const raw = await this.httpClient.requestJson<unknown>(endpoint);
     const rawItems = extractMemoArray(raw);
@@ -242,16 +133,17 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     return appendQueryString(endpoint, params);
   }
 
-  private requireSyncedItems(): Memo[] {
-    if (!this.syncedCache) {
+  private requireSyncedItems(): readonly Memo[] {
+    const snapshot = this.syncCache.snapshot();
+    if (!snapshot) {
       throw new FlomoRequestError("BAD_REQUEST", "尚未同步全量 flomo 笔记，请先调用 sync_notes。");
     }
 
-    return this.syncedCache.items;
+    return snapshot.items;
   }
 }
 
-export function filterMemos(items: Memo[], query: string, limit = DEFAULT_LIMIT): Memo[] {
+export function filterMemos(items: readonly Memo[], query: string, limit = DEFAULT_LIMIT): Memo[] {
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) {
     return [];
@@ -298,14 +190,6 @@ function tryExtractMemoArray(raw: Record<string, unknown>): unknown[] | undefine
 
 function normalizeLimit(limit: number): number {
   return normalizeBoundedInteger(limit, DEFAULT_LIMIT, MAX_LIMIT);
-}
-
-function normalizeBoundedInteger(value: number | undefined, fallback: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return fallback;
-  }
-
-  return Math.max(1, Math.min(max, Math.trunc(value)));
 }
 
 function sortMemosByCreatedAtDesc(items: Memo[]): Memo[] {
