@@ -42,6 +42,8 @@ export class SessionSyncCache {
   private committed?: CommittedSync;
   /** The last sync scheduled; syncs run one at a time in the order they were requested. */
   private tail?: { key: string; promise: Promise<SyncNotesResult> };
+  /** Memos created through this server while the current sync runs, oldest first. */
+  private createdDuringSync?: Memo[];
 
   constructor(
     private readonly fetchPage: FetchSyncPage,
@@ -90,22 +92,40 @@ export class SessionSyncCache {
     };
   }
 
-  /** Puts a memo created through this server at the front of the snapshot, if one exists. */
+  /**
+   * Puts a memo created through this server at the front of the snapshot, if one exists. A sync
+   * running at the time keeps it when it commits, unless flomo itself reported that slug.
+   */
   recordCreated(memo: Memo): void {
+    this.createdDuringSync?.push(memo);
     if (this.committed) {
-      this.committed = {
-        ...this.committed,
-        items: [memo, ...this.committed.items.filter((item) => item.slug !== memo.slug)],
-      };
+      this.committed = { ...this.committed, items: withCreated(this.committed.items, memo) };
     }
   }
 
   private async run(pageSize: number, maxPages: number, full: boolean): Promise<SyncNotesResult> {
+    const created: Memo[] = [];
+    this.createdDuringSync = created;
+    try {
+      return await this.walk(pageSize, maxPages, full, created);
+    } finally {
+      this.createdDuringSync = undefined;
+    }
+  }
+
+  private async walk(
+    pageSize: number,
+    maxPages: number,
+    full: boolean,
+    created: readonly Memo[],
+  ): Promise<SyncNotesResult> {
     // The sync endpoint returns every memo changed after the cursor, deletions included, so an
     // existing snapshot only needs the changes since its resume cursor.
     const previous = full ? undefined : this.committed;
     const bySlug = new Map<string, Memo>(previous?.items.map((item) => [item.slug, item]) ?? []);
     const upserted = new Set<string>();
+    /** Slugs flomo reported in this run, updated or deleted; flomo's version wins over local ones. */
+    const reported = new Set<string>();
     let removed = 0;
     let resumeCursor = previous?.resumeCursor;
     let cursor: MemoPageCursor = resumeCursor ?? { latestUpdatedAt: 0, latestSlug: "" };
@@ -119,9 +139,11 @@ export class SessionSyncCache {
       for (const item of page.items) {
         bySlug.set(item.slug, item);
         upserted.add(item.slug);
+        reported.add(item.slug);
       }
       for (const slug of page.deletedSlugs) {
         upserted.delete(slug);
+        reported.add(slug);
         if (bySlug.delete(slug)) {
           removed += 1;
         }
@@ -139,7 +161,12 @@ export class SessionSyncCache {
     }
 
     const syncedAt = this.now().toISOString();
-    const items = [...bySlug.values()];
+    let items: readonly Memo[] = [...bySlug.values()];
+    for (const memo of created) {
+      if (!reported.has(memo.slug)) {
+        items = withCreated(items, memo);
+      }
+    }
     this.committed = { complete, items, syncedAt, resumeCursor };
     const nextCursor = complete ? undefined : resumeCursor;
 
@@ -154,4 +181,8 @@ export class SessionSyncCache {
       ...(nextCursor ? { nextCursor } : {}),
     };
   }
+}
+
+function withCreated(items: readonly Memo[], memo: Memo): readonly Memo[] {
+  return [memo, ...items.filter((item) => item.slug !== memo.slug)];
 }

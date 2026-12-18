@@ -169,7 +169,7 @@ describe("SessionSyncCache", () => {
 
     const first = cache.sync({ pageSize: 1, maxPages: 1 });
     const second = cache.sync({ pageSize: 2 });
-    await Promise.resolve();
+    await fetchesStarted(source, 1);
     expect(source.cursors).toEqual(["0/"]);
     gate.resolve();
 
@@ -230,6 +230,97 @@ describe("SessionSyncCache", () => {
     expect(cache.snapshot()?.status).toMatchObject({ synced: true, totalCached: 3, complete: true });
   });
 
+  it("keeps a memo created while a sync is running when that sync commits", async () => {
+    let round = 1;
+    const gate = deferred();
+    const source = pageSource(async () => {
+      if (round === 1) {
+        return page([row("old", 100)]);
+      }
+      await gate.promise;
+      return page([row("changed", 200)]);
+    });
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+    await cache.sync();
+
+    round = 2;
+    const running = cache.sync();
+    await fetchesStarted(source, source.cursors.length + 1);
+    cache.recordCreated(memo("created", 300));
+    expect(cache.snapshot()?.items.map((item) => item.slug)).toEqual(["created", "old"]);
+    gate.resolve();
+
+    await expect(running).resolves.toMatchObject({ synced: 1, totalCached: 3 });
+    expect(cache.snapshot()?.items.map((item) => item.slug)).toEqual(["created", "old", "changed"]);
+  });
+
+  it("keeps a memo created during the first sync, before any snapshot exists", async () => {
+    const gate = deferred();
+    const source = pageSource(async () => {
+      await gate.promise;
+      return page([row("synced", 100)]);
+    });
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+
+    const running = cache.sync();
+    await fetchesStarted(source, source.cursors.length + 1);
+    cache.recordCreated(memo("created", 200));
+    expect(cache.snapshot()).toBeUndefined();
+    gate.resolve();
+
+    await expect(running).resolves.toMatchObject({ totalCached: 2 });
+    expect(cache.snapshot()?.items.map((item) => item.slug)).toEqual(["created", "synced"]);
+  });
+
+  it("lets the sync result win over a memo created during it with the same slug", async () => {
+    let round = 1;
+    const gate = deferred();
+    const source = pageSource(async () => {
+      if (round === 1) {
+        return page([row("old", 100)]);
+      }
+      await gate.promise;
+      return page([row("created", 300, "From flomo"), deleted("created-then-deleted", 310)]);
+    });
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+    await cache.sync();
+
+    round = 2;
+    const running = cache.sync();
+    await fetchesStarted(source, source.cursors.length + 1);
+    cache.recordCreated(memo("created", 300, "Local copy"));
+    cache.recordCreated(memo("created-then-deleted", 305));
+    gate.resolve();
+
+    await running;
+    const items = cache.snapshot()?.items ?? [];
+    expect(items.find((item) => item.slug === "created")?.content).toBe("From flomo");
+    expect(items.find((item) => item.slug === "created-then-deleted")).toBeUndefined();
+  });
+
+  it("keeps a memo created during a sync that fails", async () => {
+    let round = 1;
+    const gate = deferred();
+    const source = pageSource(async () => {
+      if (round === 1) {
+        return page([row("old", 100)]);
+      }
+      await gate.promise;
+      throw new FlomoRequestError("RATE_LIMITED", "flomo 请求过于频繁，请稍后再试。");
+    });
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+    await cache.sync();
+
+    round = 2;
+    const running = cache.sync();
+    await fetchesStarted(source, source.cursors.length + 1);
+    cache.recordCreated(memo("created", 200));
+    gate.resolve();
+
+    await expect(running).rejects.toThrow(FlomoRequestError);
+    expect(cache.snapshot()?.items.map((item) => item.slug)).toEqual(["created", "old"]);
+  });
+
   it("does not create a snapshot when a memo is recorded before any sync", () => {
     const cache = new SessionSyncCache(pageSource(() => page([])).fetchPage, clock);
 
@@ -286,6 +377,16 @@ function pageSource(respond: (cursor: MemoPageCursor, pageSize: number) => SyncP
       return respond(cursor, pageSize);
     },
   };
+}
+
+/** Waits until the page source has been asked for `count` pages in total. */
+async function fetchesStarted(source: { cursors: string[] }, count: number): Promise<void> {
+  for (let turn = 0; source.cursors.length < count; turn += 1) {
+    if (turn > 100) {
+      throw new Error(`expected ${count} page fetches, saw ${source.cursors.length}`);
+    }
+    await Promise.resolve();
+  }
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {

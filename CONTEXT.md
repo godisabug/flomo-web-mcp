@@ -25,7 +25,7 @@ A view of memos captured by the latest explicit synchronization during the curre
 _Avoid_: Full archive, source of truth
 
 **Session Sync Cache**:
-The session-scoped memo snapshot produced by synchronization and used for All-Synced Notes Scope queries. It is neither persistent storage nor a backup.
+The session-scoped memo snapshot produced by synchronization and used for All-Synced Notes Scope queries. It is neither persistent storage nor a backup. A synchronization replaces it only when that synchronization succeeds, and synchronizations take effect one after another. Memos created through this server join it right away and stay through later synchronizations, unless flomo reports its own version of the memo.
 _Avoid_: Memo Cache, persistent cache, backup
 
 **Random Memo Selection**:

@@ -6,6 +6,10 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+### Fixed
+
+- A memo created with `create_note` while a sync is running is no longer dropped when that sync finishes. If flomo returns the same memo in that sync, flomo's version is kept. With the remote connector, where sessions share one Session Sync Cache, this could also happen when another session started the sync.
+
 ## 0.2.3
 
 ### Added
