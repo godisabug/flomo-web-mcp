@@ -1,6 +1,7 @@
 import type { Memo } from "../models/memo.js";
 import type { MemoPageCursor, SyncNotesOptions, SyncNotesResult, SyncNotesStatus } from "../types/flomo.js";
 import { normalizeBoundedInteger } from "../utils/bounds.js";
+import { FlomoParseError } from "../utils/errors.js";
 
 const DEFAULT_SYNC_PAGE_SIZE = 200;
 const MAX_SYNC_PAGE_SIZE = 200;
@@ -15,7 +16,7 @@ export interface SyncPage {
   deletedSlugs: string[];
   /** Rows in the raw response, deleted rows included; a short page means the end was reached. */
   rawCount: number;
-  /** Cursor of the last raw row, where the next page continues. */
+  /** Cursor of the last raw row, where the next page continues; required on a full page. */
   nextCursor?: MemoPageCursor;
 }
 
@@ -152,9 +153,19 @@ export class SessionSyncCache {
       if (page.nextCursor) {
         resumeCursor = page.nextCursor;
       }
-      if (page.rawCount === 0 || page.rawCount < pageSize || !page.nextCursor) {
+      // flomo pages by updated time ascending, so a page shorter than requested is the last one.
+      if (page.rawCount < pageSize) {
         complete = true;
         break;
+      }
+      // A full page must say where the next one starts, and that must differ from where this one
+      // started; otherwise stopping here would report an incomplete cache as complete, and
+      // continuing would request the same page forever.
+      if (!page.nextCursor) {
+        throw new FlomoParseError("flomo 同步分页缺少续读位置，内部接口可能已经变化。");
+      }
+      if (isSameCursor(page.nextCursor, cursor)) {
+        throw new FlomoParseError("flomo 同步分页的续读位置没有前进，内部接口可能已经变化。");
       }
 
       cursor = page.nextCursor;
@@ -177,10 +188,15 @@ export class SessionSyncCache {
       totalCached: items.length,
       pages,
       complete,
+      stopReason: complete ? "end" : "max_pages",
       syncedAt,
       ...(nextCursor ? { nextCursor } : {}),
     };
   }
+}
+
+function isSameCursor(left: MemoPageCursor, right: MemoPageCursor): boolean {
+  return left.latestUpdatedAt === right.latestUpdatedAt && left.latestSlug === right.latestSlug;
 }
 
 function withCreated(items: readonly Memo[], memo: Memo): readonly Memo[] {

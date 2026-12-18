@@ -71,7 +71,7 @@ By default, `list_notes`, `search_notes`, `get_note`, and `list_tags` only see t
 
 The first sync fetches every memo. Later `sync_notes` calls, including `random_note`'s automatic refresh, fetch only memos created, edited, or deleted since the last sync and merge them into the cache. The result's `mode` is `full` or `incremental`; `synced` counts memos added or updated by this run, `removed` counts deleted memos removed from the cache, and `totalCached` is the cache size.
 
-`sync_notes` accepts `pageSize` (max 200) and `maxPages` (max 100). If the page limit is reached, `complete` is `false` and the next call resumes where it stopped. If the cache looks wrong, pass `full: true` to discard it and sync again.
+`sync_notes` accepts `pageSize` (max 200) and `maxPages` (max 100). If the page limit is reached, `complete` is `false` and the next call resumes where it stopped. The result's `stopReason` says why the sync stopped: `end` when it read to the end, `max_pages` when it reached the page limit. If flomo returns a page the sync cannot continue from (a full page without a position to continue from, or one that does not move forward), the sync fails with `PARSER_FAILED` and the existing cache is kept. If the cache looks wrong, pass `full: true` to discard it and sync again.
 
 `random_note` accepts `tags` as an allowlist and `excludeTags` as a blocklist; a parent tag matches its hierarchical child tags, and the blocklist wins. `refresh: true` forces a sync and `refresh: false` always uses the existing cache:
 

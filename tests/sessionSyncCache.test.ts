@@ -29,6 +29,7 @@ describe("SessionSyncCache", () => {
       totalCached: 3,
       pages: 2,
       complete: false,
+      stopReason: "max_pages",
       syncedAt: SYNCED_AT,
       nextCursor: { latestUpdatedAt: 100, latestSlug: "old-note" },
     });
@@ -57,7 +58,13 @@ describe("SessionSyncCache", () => {
     });
     const cache = new SessionSyncCache(source.fetchPage, clock);
 
-    await expect(cache.sync()).resolves.toMatchObject({ mode: "full", synced: 3, totalCached: 3, complete: true });
+    await expect(cache.sync()).resolves.toMatchObject({
+      mode: "full",
+      synced: 3,
+      totalCached: 3,
+      complete: true,
+      stopReason: "end",
+    });
 
     round = 2;
     await expect(cache.sync()).resolves.toMatchObject({
@@ -116,6 +123,56 @@ describe("SessionSyncCache", () => {
       complete: true,
     });
     expect(source.cursors).toEqual(["0/", "100/first"]);
+  });
+
+  it("ends a sync at a short page even when that page has no cursor", async () => {
+    const source = pageSource(() => page([row("only", 100)], { nextCursor: null }));
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+
+    await expect(cache.sync({ pageSize: 2 })).resolves.toMatchObject({ complete: true, stopReason: "end", totalCached: 1 });
+  });
+
+  it("fails without committing when a full page has no cursor to continue from", async () => {
+    let round = 1;
+    const source = pageSource(() =>
+      round === 1 ? page([row("old", 100)]) : page([row("a", 200), row("b", 300)], { nextCursor: null }),
+    );
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+    await cache.sync({ pageSize: 2 });
+    const before = cache.snapshot();
+
+    round = 2;
+    await expect(cache.sync({ pageSize: 2 })).rejects.toMatchObject({ code: "PARSER_FAILED" });
+    expect(cache.snapshot()).toEqual(before);
+  });
+
+  it("fails without committing when the cursor does not move forward", async () => {
+    const source = pageSource((cursor) =>
+      cursor.latestUpdatedAt === 0
+        ? page([row("a", 100), row("b", 200)])
+        : page([row("b", 200), row("c", 200)], { nextCursor: { latestUpdatedAt: 200, latestSlug: "b" } }),
+    );
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+
+    await expect(cache.sync({ pageSize: 2 })).rejects.toMatchObject({ code: "PARSER_FAILED" });
+    expect(source.cursors).toEqual(["0/", "200/b"]);
+    expect(cache.snapshot()).toBeUndefined();
+  });
+
+  it("continues past memos that share an updated time when the slug moves on", async () => {
+    const source = pageSource((cursor) => {
+      if (cursor.latestUpdatedAt === 0) {
+        return page([row("a", 100), row("b", 200)]);
+      }
+      if (cursor.latestSlug === "b") {
+        return page([row("c", 200), row("d", 200)]);
+      }
+      return page([]);
+    });
+    const cache = new SessionSyncCache(source.fetchPage, clock);
+
+    await expect(cache.sync({ pageSize: 2 })).resolves.toMatchObject({ complete: true, totalCached: 4 });
+    expect(source.cursors).toEqual(["0/", "200/b", "200/d"]);
   });
 
   it("leaves the snapshot untouched when a sync fails", async () => {
@@ -350,14 +407,21 @@ function memo(slug: string, updatedAt: number, content = slug): Memo {
   return { slug, content, tags: [], url: `https://v.flomoapp.com/mine/?memo_id=${slug}`, createdAt: timestamp, updatedAt: timestamp };
 }
 
-/** Builds a parsed sync page the way the flomo Web adapter does: the cursor is the last raw row. */
-function page(rows: Row[]): SyncPage {
+/**
+ * Builds a parsed sync page the way the flomo Web adapter does: the cursor is the last raw row.
+ * Pass nextCursor to override it, or null for a page whose cursor could not be read.
+ */
+function page(rows: Row[], options: { nextCursor?: MemoPageCursor | null } = {}): SyncPage {
   const last = rows.at(-1);
+  const nextCursor =
+    options.nextCursor === undefined
+      ? last && { latestUpdatedAt: last.updatedAt, latestSlug: last.slug }
+      : options.nextCursor ?? undefined;
   return {
     items: rows.filter((item) => !item.deleted).map((item) => memo(item.slug, item.updatedAt, item.content)),
     deletedSlugs: rows.filter((item) => item.deleted).map((item) => item.slug),
     rawCount: rows.length,
-    ...(last ? { nextCursor: { latestUpdatedAt: last.updatedAt, latestSlug: last.slug } } : {}),
+    ...(nextCursor ? { nextCursor } : {}),
   };
 }
 

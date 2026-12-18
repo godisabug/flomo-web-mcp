@@ -71,7 +71,7 @@
 
 首次同步会拉取全部 memo；之后再调用 `sync_notes`（包括 `random_note` 的自动刷新）只拉取上次同步之后新增、修改或删除的 memo，并合并进缓存。返回值中的 `mode` 为 `full` 或 `incremental`，`synced` 是本次新增或更新的数量，`removed` 是本次移除的已删除 memo 数量，`totalCached` 是缓存总数。
 
-`sync_notes` 支持 `pageSize`（最大 200）和 `maxPages`（最大 100）。如果达到页数上限，返回值中的 `complete` 为 `false`，再次调用会从中断处继续。缓存看起来不对时，可以传入 `full: true` 丢弃缓存重新同步。
+`sync_notes` 支持 `pageSize`（最大 200）和 `maxPages`（最大 100）。如果达到页数上限，返回值中的 `complete` 为 `false`，再次调用会从中断处继续。返回值中的 `stopReason` 说明本次同步为什么停下：`end` 表示已读到末尾，`max_pages` 表示达到页数上限。如果 flomo 返回的分页无法继续读取（满页却缺少续读位置，或续读位置没有前进），同步会以 `PARSER_FAILED` 失败，原有缓存保持不变。缓存看起来不对时，可以传入 `full: true` 丢弃缓存重新同步。
 
 `random_note` 可传入 `tags` 作为白名单、`excludeTags` 作为黑名单；父级 tag 会匹配其层级子 tag，黑名单优先。`refresh: true` 强制同步，`refresh: false` 始终使用现有缓存：
 

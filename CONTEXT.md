@@ -25,8 +25,12 @@ A view of memos captured by the latest explicit synchronization during the curre
 _Avoid_: Full archive, source of truth
 
 **Session Sync Cache**:
-The session-scoped memo snapshot produced by synchronization and used for All-Synced Notes Scope queries. It is neither persistent storage nor a backup. A synchronization replaces it only when that synchronization succeeds, and synchronizations take effect one after another. Memos created through this server join it right away and stay through later synchronizations, unless flomo reports its own version of the memo.
+The session-scoped memo snapshot produced by synchronization and used for All-Synced Notes Scope queries. It is neither persistent storage nor a backup. A synchronization replaces it only when that synchronization succeeds, and synchronizations take effect one after another. Memos created through this server join it right away and survive a synchronization that is running at the time, unless flomo reports its own version of the memo.
 _Avoid_: Memo Cache, persistent cache, backup
+
+**Sync Stop Reason**:
+Why a synchronization stopped normally: it read to the end of the user's changes, or it reached its page limit. A synchronization that cannot tell where to continue has not stopped; it has failed.
+_Avoid_: Completion status, sync result
 
 **Random Memo Selection**:
 Selection of one eligible memo from the All-Synced Notes Scope, refreshed first when the Session Sync Cache is missing or stale, with that cache available as a fallback when refresh fails.
