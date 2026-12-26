@@ -99,7 +99,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
   let offset = 0;
-  let revision: string | undefined;
+  let prior: Continuation | undefined;
   let items: readonly Memo[];
   let refresh: Continuation["refresh"];
   let status = client.getSyncStatus();
@@ -117,7 +117,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       ({ items, status } = await loadHistory(client, { force: false }));
       if (entry.syncedAt !== status.syncedAt) expired();
     }
-    revision = entry.revision;
+    prior = entry;
     ({ offset, refresh } = entry);
   } else if (scope === "all_synced_notes") {
     ({ items, status, refresh } = await loadHistory(client));
@@ -133,13 +133,13 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       key,
       offset,
       identity,
-      revision: revision ?? fingerprint(items),
+      revision: prior?.revision ?? fingerprint(items),
       refresh,
       syncedAt: status.syncedAt,
     });
     return token;
   }
-  return { items, offset, refresh, status, continueAt, revision };
+  return { items, offset, refresh, status, continueAt, prior };
 }
 
 function select(items: readonly Memo[], conditions: Conditions) {
@@ -197,13 +197,23 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   }
   const conditions = normalize(args);
   const { scope, limit } = conditions;
-  const { items, offset, refresh, status, continueAt, revision } = await readPageSource(
-    client,
-    conditions,
-    args.cursor,
-  );
+  const { items, offset, refresh, status, continueAt, prior } = await readPageSource(client, conditions, args.cursor);
   // Check the version after the final await. Selection and slicing must run in this same turn.
-  if (revision !== undefined && fingerprint(items) !== revision) expired();
+  if (prior) {
+    if (client.supportsSnapshotQueries?.(scope) !== true) expired();
+    if (prior.identity && client.currentItems?.(scope) !== items) expired();
+    if (scope === "all_synced_notes") {
+      const latest = client.getSyncStatus();
+      if (
+        prior.syncedAt !== latest.syncedAt ||
+        latest.complete !== status.complete ||
+        latest.totalCached !== status.totalCached ||
+        !latest.synced
+      )
+        expired();
+    }
+    if (fingerprint(items) !== prior.revision) expired();
+  }
   const { matches, excludedInvalidTime } = select(items, conditions);
   const end = offset + limit;
   const hasMore = matches.length > end;

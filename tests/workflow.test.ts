@@ -616,3 +616,39 @@ it("checks the cursor after queued mutations and before slicing", async () => {
     error: { code: "CURSOR_EXPIRED" },
   });
 });
+
+it("rejects replacement between cursor lookup and slicing even with identical contents", async () => {
+  const app = instance(true);
+  const client = await app.connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"))));
+  const first = await call(client, "list_notes", { limit: 1 });
+  let batch = await app.readClient.getRecentBatch();
+  app.readClient.currentItems = () => {
+    queueMicrotask(() => {
+      batch = [...batch];
+    });
+    return batch;
+  };
+  expect(await call(client, "list_notes", { limit: 1, cursor: first.page.nextCursor })).toMatchObject({
+    error: { code: "CURSOR_EXPIRED" },
+  });
+});
+
+it("accepts midnight at the end of a year but rejects a nonzero fraction at 24:00", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        page(
+          { ...row("midnight"), updated_at: "2024-12-31T24:00:00Z" },
+          { ...row("bad"), updated_at: "2024-12-31T24:00:00.0001Z" },
+        ),
+      ),
+  );
+  expect(await call(client, "list_notes", { updatedFrom: "2025-01-01T00:00:00Z" })).toMatchObject({
+    items: [{ slug: "midnight", updatedAt: "2025-01-01T00:00:00.000Z" }],
+    excludedInvalidTime: 1,
+  });
+});

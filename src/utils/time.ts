@@ -8,14 +8,15 @@ const ZONELESS_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2
 export function parseDateTimeInTimeZone(value: string, timezone: string): number {
   // Date.UTC and Date.parse silently roll invalid calendar fields into the next month.
   const text = value.trim();
-  const fields = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(text);
+  const fields = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?/.exec(text);
   if (fields) {
-    const [, date, hour = "0", minute = "0", second = "0"] = fields;
+    const [, date, hour = "0", minute = "0", second = "0", fraction = ""] = fields;
     const parsed = new Date(date + "T00:00:00Z");
     if (
       !Number.isFinite(parsed.getTime()) ||
       parsed.toISOString().slice(0, 10) !== date ||
-      Number(hour) > 23 ||
+      Number(hour) > 24 ||
+      (hour === "24" && (Number(minute) !== 0 || Number(second) !== 0 || /[1-9]/.test(fraction))) ||
       Number(minute) > 59 ||
       Number(second) > 59
     )
