@@ -30,7 +30,9 @@ Use Node.js 20.19.0 or newer.
 
 ## Release
 
-npm publishing is handled by `.github/workflows/publish.yml` when a `v*` tag is pushed, the same way as flomo-web-cli. The workflow verifies the package, checks that the tag matches `package.json#version`, checks that the version is not already published, and then runs `npm publish --access public` with npm Trusted Publishing (no npm token is stored). `prepublishOnly` blocks the release if a runtime dependency has an advisory.
+Pushing a `v*` tag starts [publish.yml](.github/workflows/publish.yml). The tagged commit must be on `main`. A read-only job checks the package name and exact version tag, confirms the version is unpublished, runs `npm run verify` and explicitly runs `npm run prepublishOnly` for the production dependency audit. A registry error stops the release.
+
+The publishing job alone has an OIDC token. It downloads the verified tarball by artifact ID and uses npm Trusted Publishing with lifecycle scripts disabled.
 
 npm Trusted Publishing is configured once on npmjs.com for:
 

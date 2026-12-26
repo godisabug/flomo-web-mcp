@@ -7,57 +7,83 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: npm-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     if: github.repository == 'godisabug/flomo-web-mcp'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: "24"
-          registry-url: "https://registry.npmjs.org"
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
           package-manager-cache: false
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify tag matches package version
+      - name: Check release source and npm versions
+        shell: bash
         run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync } from "node:fs";
-
-          const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-          const expectedTag = `v${pkg.version}`;
-          const actualTag = process.env.GITHUB_REF_NAME;
-
-          if (actualTag !== expectedTag) {
-            console.error(`Tag ${actualTag} does not match package.json version ${pkg.version}. Expected ${expectedTag}.`);
-            process.exit(1);
-          }
-          NODE
-
-      - name: Check npm version is unpublished
-        run: |
-          PACKAGE_NAME="$(node -p "require('./package.json').name")"
-          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
-
-          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version --registry "https://registry.npmjs.org" >/dev/null 2>&1; then
-            echo "${PACKAGE_NAME}@${PACKAGE_VERSION} is already published." >&2
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || {
+            echo "Release commit must be on main." >&2
             exit 1
-          fi
+          }
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          import { execFileSync } from "node:child_process";
+          const { name, version } = JSON.parse(readFileSync("package.json", "utf8"));
+          if (name !== "flomo-web-mcp" || !version || process.env.GITHUB_REF_NAME !== `v${version}`) {
+            throw new Error("Unexpected package name or release tag.");
+          }
+          // Both packages already exist. A missing or invalid response blocks publishing.
+          const versions = JSON.parse(execFileSync("npm", [
+            "view", name, "versions", "--json", "--registry=https://registry.npmjs.org",
+          ], { encoding: "utf8" }));
+          if (!Array.isArray(versions) || !versions.length || !versions.every(v => typeof v === "string")) {
+            throw new Error("Could not confirm which versions are published.");
+          }
+          if (versions.includes(version)) throw new Error("Version already published.");
+          JS
 
-      - name: Verify package
-        run: npm run verify
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run verify
+      # Publishing a tarball does not invoke prepublishOnly, so run the same gate explicitly.
+      - run: npm run prepublishOnly
+      - name: Prepare the release tarball
+        run: .github/scripts/pack.sh
+      - name: Upload only the verified tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.tgz
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
 
-      - name: Publish to npm
-        run: npm publish --access public
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Publish via npm Trusted Publishing
+        run: npm publish ./release.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org
