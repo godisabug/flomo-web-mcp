@@ -679,148 +679,201 @@ function callMcp(accessToken: string): Promise<Response> {
 }
 
 async function remoteClient(access: string) {
-  const client = new Client({name:"fixture",version:"1"});
-  await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
-    requestInit:{headers:{Authorization:"Bearer " + access}},
-  }));
+  const client = new Client({ name: "fixture", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
+      requestInit: { headers: { Authorization: "Bearer " + access } },
+    }),
+  );
   return client;
 }
 
-async function restartReadOnly(env: Record<string,string> = {}) {
-  await new Promise(resolve => server.close(resolve));
-  await start(env,{...flomo,readOnly:true,authorization:"Bearer synthetic"});
+async function restartReadOnly(env: Record<string, string> = {}) {
+  await new Promise((resolve) => server.close(resolve));
+  await start(env, { ...flomo, readOnly: true, authorization: "Bearer synthetic" });
 }
 
 it("reads a fixture, refreshes after restart and revokes a single Claude grant", async () => {
-  const dir = mkdtempSync(join(tmpdir(),"oauth-"));
-  const env = {STATE_FILE:join(dir,"state.json")};
+  const dir = mkdtempSync(join(tmpdir(), "oauth-"));
+  const env = { STATE_FILE: join(dir, "state.json") };
   const original = fetch;
   vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) =>
-    String(url).startsWith("https://flomoapp.com/") ?
-      Response.json({data:[{slug:"demo",content:"sample",updated_at:1710000100}]}) : original(url,init));
+    String(url).startsWith("https://flomoapp.com/")
+      ? Response.json({ data: [{ slug: "demo", content: "sample", updated_at: 1710000100 }] })
+      : original(url, init),
+  );
   try {
     await restartReadOnly(env);
     const first = await signIn();
     const client = await remoteClient(first.access_token);
     try {
-      expect((await client.listTools()).tools.map(t=>t.name)).not.toContain("create_note");
-      const result = await client.callTool({name:"list_notes",arguments:{}});
+      expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
+      const result = await client.callTool({ name: "list_notes", arguments: {} });
       expect(JSON.stringify(result.content)).toContain("demo");
-      expect((await client.callTool({name:"sync_notes",arguments:{}})).isError).toBeFalsy();
-    } finally { await client.close(); }
+      expect((await client.callTool({ name: "sync_notes", arguments: {} })).isError).toBeFalsy();
+    } finally {
+      await client.close();
+    }
     await restartReadOnly(env);
     const next = await refresh(first.refresh_token);
     const rebuilt = await remoteClient(next.access_token);
     try {
-      const result = await rebuilt.callTool({name:"get_sync_status",arguments:{}});
-      expect(JSON.parse((result.content as {text:string}[])[0].text)).toMatchObject({synced:false,totalCached:0});
-    } finally { await rebuilt.close(); }
+      const result = await rebuilt.callTool({ name: "get_sync_status", arguments: {} });
+      expect(JSON.parse((result.content as { text: string }[])[0].text)).toMatchObject({
+        synced: false,
+        totalCached: 0,
+      });
+    } finally {
+      await rebuilt.close();
+    }
     expect((await callMcp(next.access_token)).status).toBe(200);
-    const response = await fetch(base+"/revoke",{method:"POST",body:new URLSearchParams({
-      client_id:CLIENT_ID,client_secret:CLIENT_SECRET,token:next.refresh_token,
-    })});
+    const response = await fetch(base + "/revoke", {
+      method: "POST",
+      body: new URLSearchParams({
+        client_id: CLIENT_ID,
+        client_secret: CLIENT_SECRET,
+        token: next.refresh_token,
+      }),
+    });
     expect(response.status).toBe(200);
     expect((await callMcp(next.access_token)).status).toBe(401);
     expect((await callMcp((await signIn()).access_token)).status).toBe(200);
-  } finally { rmSync(dir,{recursive:true,force:true}); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async ({onTestFinished}) => {
+it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async ({ onTestFinished }) => {
   const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
-  const dir = mkdtempSync(join(tmpdir(),"chat-test-"));
-  onTestFinished(()=>rmSync(dir,{recursive:true,force:true}));
-  const env = {STATE_FILE:join(dir,"state.json"),OAUTH_APPROVAL_PASSWORD:APPROVAL_PASSWORD,OAUTH_CHATGPT:"true"};
+  const dir = mkdtempSync(join(tmpdir(), "chat-test-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const env = {
+    STATE_FILE: join(dir, "state.json"),
+    OAUTH_APPROVAL_PASSWORD: APPROVAL_PASSWORD,
+    OAUTH_CHATGPT: "true",
+  };
   const original = fetch;
-  vi.stubGlobal("fetch", (url:string | URL,init:RequestInit)=>String(url).startsWith("https://flomoapp.com/")
-    ? Response.json({data:[{slug:"chat-fixture",content:"sample"}]}) : original(url,init));
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) =>
+    String(url).startsWith("https://flomoapp.com/")
+      ? Response.json({ data: [{ slug: "chat-fixture", content: "sample" }] })
+      : original(url, init),
+  );
   await restartReadOnly(env);
   const claude = await register();
   const chat = await register(callback);
-  const {challenge,verifier} = pkce();
-  const implicit = new URL(authorizeUrl({client_id:chat.client_id,code_challenge:challenge}));
+  const { challenge, verifier } = pkce();
+  const implicit = new URL(authorizeUrl({ client_id: chat.client_id, code_challenge: challenge }));
   implicit.searchParams.delete("redirect_uri");
   expect(await (await fetch(implicit)).text()).toContain("授权 ChatGPT");
-  expect((await approve(chat.client_id,challenge,APPROVAL_PASSWORD)).status).toBe(400);
-  const response = await approve(chat.client_id,challenge,APPROVAL_PASSWORD,{},callback);
+  expect((await approve(chat.client_id, challenge, APPROVAL_PASSWORD)).status).toBe(400);
+  const response = await approve(chat.client_id, challenge, APPROVAL_PASSWORD, {}, callback);
   expect(response.status).toBe(302);
   const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
-  const post = (path:string, client_id:string, args:Record<string,string>) =>
-    fetch(base+path,{method:"POST",body:new URLSearchParams({client_id,...args})});
-  const exchange = {grant_type:"authorization_code",code,code_verifier:verifier,redirect_uri:callback};
-  expect((await post("/token",claude.client_id,exchange)).status).toBe(400);
-  const result = await post("/token",chat.client_id,exchange);
+  const post = (path: string, client_id: string, args: Record<string, string>) =>
+    fetch(base + path, { method: "POST", body: new URLSearchParams({ client_id, ...args }) });
+  const exchange = { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: callback };
+  expect((await post("/token", claude.client_id, exchange)).status).toBe(400);
+  const result = await post("/token", chat.client_id, exchange);
   expect(result.status).toBe(200);
-  const {access_token,refresh_token} = await result.json() as {access_token:string;refresh_token:string};
+  const { access_token, refresh_token } = (await result.json()) as { access_token: string; refresh_token: string };
   await restartReadOnly(env);
   const connected = await remoteClient(access_token);
   try {
-    const read = await connected.callTool({name:"list_notes",arguments:{}});
+    const read = await connected.callTool({ name: "list_notes", arguments: {} });
     expect(JSON.stringify(read.content)).toContain("chat-fixture");
-  } finally { await connected.close(); }
-  const renew = {grant_type:"refresh_token",refresh_token};
-  expect((await post("/token",claude.client_id,renew)).status).toBe(400);
-  expect((await post("/token",chat.client_id,renew)).status).toBe(200);
-  await post("/revoke",claude.client_id,{token:access_token});
+  } finally {
+    await connected.close();
+  }
+  const renew = { grant_type: "refresh_token", refresh_token };
+  expect((await post("/token", claude.client_id, renew)).status).toBe(400);
+  expect((await post("/token", chat.client_id, renew)).status).toBe(200);
+  await post("/revoke", claude.client_id, { token: access_token });
   expect((await callMcp(access_token)).status).toBe(200);
   const other = await signIn();
-  await post("/revoke",chat.client_id,{token:access_token});
+  await post("/revoke", chat.client_id, { token: access_token });
   expect((await callMcp(access_token)).status).toBe(401);
   expect((await callMcp(other.access_token)).status).toBe(200);
   const retry = pkce();
-  const reconnect = await approve(chat.client_id,retry.challenge,APPROVAL_PASSWORD,{},callback);
+  const reconnect = await approve(chat.client_id, retry.challenge, APPROVAL_PASSWORD, {}, callback);
   const nextCode = new URL(reconnect.headers.get("location")!).searchParams.get("code")!;
-  expect((await post("/token",chat.client_id,{...exchange,code:nextCode,code_verifier:retry.verifier})).status).toBe(200);
+  expect(
+    (await post("/token", chat.client_id, { ...exchange, code: nextCode, code_verifier: retry.verifier })).status,
+  ).toBe(200);
 });
 
 it("reviews three years identically over stdio and authenticated HTTP with zero writes", async () => {
-  const slugs = ["2022","2023","2024"].flatMap(year =>
-    Array.from({length:42},(_,i)=>year+"-"+String(i+10)));
-  const rows = slugs.map((slug,i)=>({
-    slug,content:"<p>decision #work/team</p>",created_at:slug.slice(0,4)+"-01-01T00:00:00+08:00",
-    updated_at:1710000000+i,
+  const slugs = ["2022", "2023", "2024"].flatMap((year) =>
+    Array.from({ length: 42 }, (_, i) => year + "-" + String(i + 10)),
+  );
+  const rows = slugs.map((slug, i) => ({
+    slug,
+    content: "<p>decision #work/team</p>",
+    created_at: slug.slice(0, 4) + "-01-01T00:00:00+08:00",
+    updated_at: 1710000000 + i,
   }));
-  rows.push({...rows[0],slug:"skip",content:"decision #work/team #private/a"},
-    {...rows[0],slug:"outside",created_at:"2025-01-01T00:00:00+08:00"});
+  rows.push(
+    { ...rows[0], slug: "skip", content: "decision #work/team #private/a" },
+    { ...rows[0], slug: "outside", created_at: "2025-01-01T00:00:00+08:00" },
+  );
   let writes = 0;
-  const upstream = createServer((req,res) => {
+  const upstream = createServer((req, res) => {
     if (req.method !== "GET") writes++;
     const params = new URL(req.url!, "http://localhost").searchParams;
-    const offset = rows.findIndex(r=>r.slug===params.get("latest_slug"))+1;
-    res.end(JSON.stringify({data:rows.slice(offset,offset+Number(params.get("limit") ?? 200))}));
+    const offset = rows.findIndex((r) => r.slug === params.get("latest_slug")) + 1;
+    res.end(JSON.stringify({ data: rows.slice(offset, offset + Number(params.get("limit") ?? 200)) }));
   });
-  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
-  const origin = "http://127.0.0.1:"+(upstream.address() as AddressInfo).port;
-  const dir = mkdtempSync(join(tmpdir(),"review-"));
-  const local = new Client({name:"local",version:"1"});
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const origin = "http://127.0.0.1:" + (upstream.address() as AddressInfo).port;
+  const dir = mkdtempSync(join(tmpdir(), "review-"));
+  const local = new Client({ name: "local", version: "1" });
   try {
-    await local.connect(new StdioClientTransport({command:process.execPath,cwd:dir,
-      args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../src/index.ts",import.meta.url))],
-      env:{FLOMO_BASE_URL:origin,FLOMO_READ_ONLY:"true",FLOMO_AUTHORIZATION:"Bearer synthetic",LOG_LEVEL:"error"}}));
-    await new Promise(resolve=>server.close(resolve));
-    await start({}, {...flomo,baseUrl:origin,authorization:"Bearer synthetic",readOnly:true});
+    await local.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        cwd: dir,
+        args: ["--import", import.meta.resolve("tsx"), fileURLToPath(new URL("../../src/index.ts", import.meta.url))],
+        env: {
+          FLOMO_BASE_URL: origin,
+          FLOMO_READ_ONLY: "true",
+          FLOMO_AUTHORIZATION: "Bearer synthetic",
+          LOG_LEVEL: "error",
+        },
+      }),
+    );
+    await new Promise((resolve) => server.close(resolve));
+    await start({}, { ...flomo, baseUrl: origin, authorization: "Bearer synthetic", readOnly: true });
     const remote = await remoteClient((await signIn()).access_token);
     try {
       for (const client of [local, remote]) {
-        const call = async (name:string,args:Record<string,unknown>)=>{
-          const result = await client.callTool({name,arguments:args});
+        const call = async (name: string, args: Record<string, unknown>) => {
+          const result = await client.callTool({ name, arguments: args });
           expect(result.isError).toBeFalsy();
-          return JSON.parse((result.content as {text:string}[])[0].text);
+          return JSON.parse((result.content as { text: string }[])[0].text);
         };
-        expect((await client.listTools()).tools.map(t=>t.name)).not.toContain("create_note");
+        expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
         const scope = "all_synced_notes";
-        expect(await call("sync_notes",{pageSize:60,maxPages:1})).toMatchObject({complete:false});
-        expect(await call("sync_notes",{})).toMatchObject({complete:true});
-        for (const name of ["list_notes","search_notes"]) {
+        expect(await call("sync_notes", { pageSize: 60, maxPages: 1 })).toMatchObject({ complete: false });
+        expect(await call("sync_notes", {})).toMatchObject({ complete: true });
+        for (const name of ["list_notes", "search_notes"]) {
           const seen: string[] = [];
           let cursor: string | undefined;
           do {
-            const result = await call(name,{scope,projection:"metadata",tags:["work"],excludeTags:["private"],
-              createdFrom:"2021-12-31T16:00:00Z",createdTo:"2024-12-31T16:00:00Z",order:"asc",limit:37,
-              ...(name==="search_notes"?{query:"decision"}:{}),cursor});
+            const result = await call(name, {
+              scope,
+              projection: "metadata",
+              tags: ["work"],
+              excludeTags: ["private"],
+              createdFrom: "2021-12-31T16:00:00Z",
+              createdTo: "2024-12-31T16:00:00Z",
+              order: "asc",
+              limit: 37,
+              ...(name === "search_notes" ? { query: "decision" } : {}),
+              cursor,
+            });
             expect(result.scope.complete).toBe(true);
             for (const item of result.items) {
-              expect(Object.keys(item).sort()).toEqual(["createdAt","slug","tags","updatedAt","url"]);
-              expect(item.url).toBe("https://v.flomoapp.com/mine/?memo_id="+item.slug);
+              expect(Object.keys(item).sort()).toEqual(["createdAt", "slug", "tags", "updatedAt", "url"]);
+              expect(item.url).toBe("https://v.flomoapp.com/mine/?memo_id=" + item.slug);
               seen.push(item.slug);
             }
             expect(seen.length).toBeLessThanOrEqual(slugs.length);
@@ -828,49 +881,119 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
           } while (cursor);
           expect(seen).toEqual(slugs);
         }
-        expect((await call("get_note",{scope,slug:"2022-10"})).memo).toMatchObject({
-          content:"decision #work/team",createdAt:"2021-12-31T16:00:00.000Z"});
+        expect((await call("get_note", { scope, slug: "2022-10" })).memo).toMatchObject({
+          content: "decision #work/team",
+          createdAt: "2021-12-31T16:00:00.000Z",
+        });
       }
       expect(writes).toBe(0);
-    } finally { await remote.close(); }
+    } finally {
+      await remote.close();
+    }
   } finally {
     await local.close();
     upstream.close();
-    rmSync(dir,{recursive:true,force:true});
+    rmSync(dir, { recursive: true, force: true });
   }
-},15000);
+}, 15000);
 
-it("documents the current isolation gap between two grants on the same account",async () => {
+it("documents the current isolation gap between two grants on the same account", async () => {
   const original = fetch;
-  vi.stubGlobal("fetch",(url:string | URL, init:RequestInit) =>
-    String(url).startsWith("https://flomoapp.com/") ? Response.json({data:[
-      {slug:"open",content:"demo #public",created_at:1710000100},
-      {slug:"hidden",content:"demo #restricted",created_at:1710000000},
-    ]}) : original(url,init));
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) =>
+    String(url).startsWith("https://flomoapp.com/")
+      ? Response.json({
+          data: [
+            { slug: "open", content: "demo #public", created_at: 1710000100 },
+            { slug: "hidden", content: "demo #restricted", created_at: 1710000000 },
+          ],
+        })
+      : original(url, init),
+  );
   await restartReadOnly();
   const owner = await remoteClient((await signIn()).access_token);
   const limited = await remoteClient((await signIn()).access_token);
   const scope = "all_synced_notes";
-  const read = async (client: Client,name:string,args = {})=>{
-    const result = await client.callTool({name,arguments:args});
-    return JSON.parse((result.content as {text:string}[])[0].text);
+  const read = async (client: Client, name: string, args = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    return JSON.parse((result.content as { text: string }[])[0].text);
   };
   try {
-    const first = await read(owner,"list_notes",{scope,limit:1});
-    expect((await read(limited,"search_notes",{scope,query:"demo",tags:["public"]})).items).toHaveLength(1);
-    expect((await read(limited,"get_sync_status")).totalCached).toBe(2);
-    expect((await read(limited,"list_tags",{scope})).tags).toContainEqual({tag:"#restricted",count:1});
-    expect((await read(limited,"random_note",{refresh:false,tags:["restricted"]})).memo.slug).toBe("hidden");
-    expect((await read(limited,"get_note",{scope,slug:"hidden"})).memo.content).toContain("#restricted");
-    const resume = {scope,limit:1,cursor:first.page.nextCursor};
-    expect((await read(limited,"list_notes",resume)).items[0].slug).toBe("hidden");
+    const first = await read(owner, "list_notes", { scope, limit: 1 });
+    expect((await read(limited, "search_notes", { scope, query: "demo", tags: ["public"] })).items).toHaveLength(1);
+    expect((await read(limited, "get_sync_status")).totalCached).toBe(2);
+    expect((await read(limited, "list_tags", { scope })).tags).toContainEqual({ tag: "#restricted", count: 1 });
+    expect((await read(limited, "random_note", { refresh: false, tags: ["restricted"] })).memo.slug).toBe("hidden");
+    expect((await read(limited, "get_note", { scope, slug: "hidden" })).memo.content).toContain("#restricted");
+    const resume = { scope, limit: 1, cursor: first.page.nextCursor };
+    expect((await read(limited, "list_notes", resume)).items[0].slug).toBe("hidden");
     expect((await callMcp("unknown")).status).toBe(401);
-    await read(owner,"sync_notes");
-    expect((await read(limited,"list_notes",resume)).error.code).toBe("CURSOR_EXPIRED");
-    vi.stubGlobal("fetch",(url:string | URL,init:RequestInit)=>String(url).startsWith("https://flomoapp.com/")
-      ? new Response("",{status:401}) : original(url,init));
-    const fallback = await read(limited,"random_note",{refresh:true,tags:["restricted"]});
+    await read(owner, "sync_notes");
+    expect((await read(limited, "list_notes", resume)).error.code).toBe("CURSOR_EXPIRED");
+    vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) =>
+      String(url).startsWith("https://flomoapp.com/") ? new Response("", { status: 401 }) : original(url, init),
+    );
+    const fallback = await read(limited, "random_note", { refresh: true, tags: ["restricted"] });
     expect(fallback.refresh.fallback).toBe("session_sync_cache");
     expect(fallback.memo.slug).toBe("hidden");
-  } finally { await owner.close(); await limited.close(); }
+  } finally {
+    await owner.close();
+    await limited.close();
+  }
 });
+
+// This runs only against the disposable Compose project created by CI.
+it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
+  "reads a fixture through the Compose gateway and refreshes after recreation",
+  async () => {
+    const { execFileSync } = await import("node:child_process");
+    const compose = (...args: string[]) =>
+      execFileSync("docker", ["compose", ...args], {
+        cwd: "deploy/docker",
+        timeout: 120000,
+        stdio: "pipe",
+      });
+    if (!process.env.COMPOSE_PROJECT_NAME?.startsWith("flomo-ci-")) throw new Error("Expected disposable CI project");
+    const localBase = base;
+    base = "http://127.0.0.1:8787";
+    try {
+      compose("exec", "-T", "server", "sh", "-ec", 'test "$(id -u)" != 0 && test -w /data');
+      compose(
+        "exec",
+        "-T",
+        "server",
+        "node",
+        "-e",
+        `
+      const req = require("node:http").request({host:"gateway",port:3128,method:"CONNECT",path:"denied.invalid:443"});
+      req.on("connect",(res,socket)=>{ socket.destroy(); process.exitCode = res.statusCode === 403 ? 0 : 1; });
+      req.end();
+    `,
+      );
+      const secret = process.env.FLOMO_TEST_SECRET;
+      if (!secret) throw new Error("Missing synthetic credential");
+      const { code, verifier } = await authorize();
+      const signed = await token(
+        { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI },
+        secret,
+      );
+      expect(signed.status).toBe(200);
+      const first = (await signed.json()) as { access_token: string; refresh_token: string };
+      const client = await remoteClient(first.access_token);
+      try {
+        expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
+        const result = await client.callTool({ name: "list_notes", arguments: {} });
+        expect(JSON.stringify(result.content)).toContain("compose-fixture");
+      } finally {
+        await client.close();
+      }
+      compose("up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never");
+      const response = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token }, secret);
+      expect(response.status).toBe(200);
+      const renewed = (await response.json()) as { access_token: string };
+      expect((await callMcp(renewed.access_token)).status).toBe(200);
+    } finally {
+      base = localBase;
+    }
+  },
+  180000,
+);

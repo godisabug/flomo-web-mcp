@@ -45,3 +45,9 @@ Check the exact callback above. A client can post its token and client authentic
 Enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offering custom MCP with the exact callback https://chatgpt.com/connector_platform_oauth_redirect . Restart and authorize each App separately on the same endpoint. Revoking one grant leaves other logins active. Both see the same notes. Revoke before disabling.
 
 2026-12-26 · 仅验证模拟客户端，真实 App 的注册方式、回调、套餐、设备、耗时和重连待验证。SDK clients only. Live registration, callback, plan, device, timing and reconnection remain unverified. Check account fees and data flow above before connecting.
+
+## 容器验收 / Container evidence
+
+CI 的 compose-smoke 任务在临时项目内检查健康、非 root 卷权限、拒绝未授权出站域名、OAuth 合成笔记读取和容器重建后的刷新。未运行该任务前，容器验收仍待验证。
+
+The compose-smoke CI job uses temporary credentials and a loopback fixture. It checks health, a writable non-root volume, gateway rejection, authenticated reads and refresh after recreation. Container acceptance remains pending until that job passes.
