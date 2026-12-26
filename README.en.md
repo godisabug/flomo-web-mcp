@@ -10,29 +10,39 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
 
 <!-- /shared -->
 
+Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `false` to enable it. Existing setups without the flag retain writes. Library hosts can set the boolean `readOnly`.
+
 ## Quick Start
 
-1. Get your `Authorization` value as described in [Getting Authorization](#getting-authorization).
-2. Add this to your MCP client configuration (no separate install needed; `npx` downloads and runs it):
+**The npm release 0.2.3 ignores the read-only flag and can write notes.** Until a compatible release is available, use this source build. Verify tool discovery before providing credentials.
+
+1. Run these commands in a fresh directory.
+
+   ```bash
+   git clone https://github.com/godisabug/flomo-web-mcp.git
+   cd flomo-web-mcp
+   git fetch origin refs/pull/40/head
+   git switch --detach FETCH_HEAD
+   npm ci
+   npm run build
+   npm run smoke:stdio -- --read-only
+   ```
+
+2. Check that the command succeeds and lists `get_sync_status` without `create_note`. Follow [Getting Authorization](#getting-authorization) and replace the path below with the absolute path of your build.
 
    ```json
    {
      "mcpServers": {
        "flomo": {
-         "command": "npx",
-         "args": ["-y", "flomo-web-mcp"],
+         "command": "node",
+         "args": ["/absolute/path/flomo-web-mcp/dist/index.js"],
          "env": {
+           "FLOMO_READ_ONLY": "true",
            "FLOMO_AUTHORIZATION": "Bearer your-token-here"
          }
        }
      }
    }
-   ```
-
-   With Claude Code, you can run this instead:
-
-   ```bash
-   claude mcp add flomo -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
    ```
 
 3. Restart the client and just ask, e.g. "Show me my recent flomo notes" or "Pick a random memo tagged #reading".
@@ -48,20 +58,21 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
 
 | Tool | Description |
 | --- | --- |
-| `list_notes` | List recent memos, newest first. |
+| `get_sync_status` | Inspect sync progress, last commit time and coverage locally without reading bodies. |
+| `list_notes` | List recent or historical memos, newest first by default. |
 | `search_notes` | Search recent memos by keyword; pass `scope: "all_synced_notes"` to search the sync cache. |
 | `get_note` | Get one memo by `slug`; supports `scope`, and `includeHtml: true` also returns the raw rich-text HTML. |
 | `list_tags` | List tags with memo counts, most used first; supports `scope`. |
 | `sync_notes` | Sync memos into the in-memory cache and return only sync statistics; with an existing cache it fetches only changes since the last sync, and `full: true` forces a full rebuild. |
 | `random_note` | Return one random memo from the sync cache, syncing first if the cache is missing or older than 10 minutes. Supports `tags`, `excludeTags`, and `refresh`, and falls back to the session cache if a refresh fails. |
-| `create_note` | Create a memo, optionally with `tags`. |
+| `create_note` | Available with writes enabled. Create a memo, optionally with `tags`. |
 | `ping` | Check that the server is reachable. |
 
 Tools return compact JSON. To save context, memos include only `content`, which keeps line breaks and list structure, and omit the raw `html` by default.
 
 ### Recent memos and full sync
 
-By default, `list_notes`, `search_notes`, `get_note`, and `list_tags` only see the recent batch of memos returned by flomo Web. To cover every memo, call `sync_notes` to build the cache, then pass this to those tools:
+List, search, lookup and tag counts default to recent memos. For history, pass the following option. Missing or stale snapshots refresh automatically.
 
 ```json
 {
@@ -69,9 +80,11 @@ By default, `list_notes`, `search_notes`, `get_note`, and `list_tags` only see t
 }
 ```
 
+Check `scope.complete` and use `sync_notes` for partial coverage. List and search support `projection: "metadata"` before a selective `get_note`. Pass `page.nextCursor` as `cursor` with unchanged arguments. See [filters and write outcomes](docs/read-first.md) and [deployment and verification](docs/operations.md).
+
 The first sync fetches every memo. Later `sync_notes` calls, including `random_note`'s automatic refresh, fetch only memos created, edited, or deleted since the last sync and merge them into the cache. The result's `mode` is `full` or `incremental`; `synced` counts memos added or updated by this run, `removed` counts deleted memos removed from the cache, and `totalCached` is the cache size.
 
-`sync_notes` accepts `pageSize` (max 200) and `maxPages` (max 100). If the page limit is reached, `complete` is `false` and the next call resumes where it stopped. If the cache looks wrong, pass `full: true` to discard it and sync again.
+`sync_notes` accepts `pageSize` (max 200) and `maxPages` (max 100). If the page limit is reached, `complete` is `false` and the next call resumes where it stopped. The result's `stopReason` says why the sync stopped: `end` when it read to the end, `max_pages` when it reached the page limit. If flomo returns a page the sync cannot continue from (a full page without a position to continue from, or one that does not move forward), the sync fails with `PARSER_FAILED` and the existing cache is kept. If the cache looks wrong, pass `full: true` to discard it and sync again.
 
 `random_note` accepts `tags` as an allowlist and `excludeTags` as a blocklist; a parent tag matches its hierarchical child tags, and the blocklist wins. `refresh: true` forces a sync and `refresh: false` always uses the existing cache:
 
@@ -96,41 +109,7 @@ The Session Sync Cache lives only in the memory of the current server process, s
 
 ## Install
 
-### Run with npx (recommended)
-
-This is the [Quick Start](#quick-start) configuration. Nothing to install; `npx` uses the latest version on npm.
-
-### Install globally with npm
-
-```bash
-npm install -g flomo-web-mcp
-```
-
-Then set `command` to `flomo-web-mcp` and drop `args` in the client configuration:
-
-```json
-{
-  "mcpServers": {
-    "flomo": {
-      "command": "flomo-web-mcp",
-      "env": {
-        "FLOMO_AUTHORIZATION": "Bearer your-token-here"
-      }
-    }
-  }
-}
-```
-
-### Run from source
-
-```bash
-git clone https://github.com/godisabug/flomo-web-mcp.git
-cd flomo-web-mcp
-npm install
-npm run build
-```
-
-In the client configuration, use `"command": "node"` with the absolute path of the build output in `args`, e.g. `["D:/Projects/flomo-web-mcp/dist/index.js"]`. Run `npm run verify` for the full local verification chain.
+Build and verify using [Quick Start](#quick-start). Repeat the read-only check after upgrading. Existing configurations keep their previous access.
 
 ## Configure
 

@@ -10,29 +10,39 @@
 
 <!-- /shared -->
 
+新配置设置 `FLOMO_READ_ONLY=true`，本实例隐藏并拒绝创建。设为 `false` 可创建，旧配置未设置时保留写入。库使用布尔值 `readOnly`。
+
 ## 快速开始
 
-1. 按[获取 Authorization](#获取-authorization)拿到你的 `Authorization`。
-2. 在 MCP 客户端的配置中加入下面的内容（无需预先安装，`npx` 会自动下载并运行）：
+**npm 0.2.3 会忽略只读开关，仍可写入。** 在支持只读的版本发布前，请使用以下源码构建。先验证工具列表，再提供凭据。
+
+1. 在新目录运行以下命令。
+
+   ```bash
+   git clone https://github.com/godisabug/flomo-web-mcp.git
+   cd flomo-web-mcp
+   git fetch origin refs/pull/40/head
+   git switch --detach FETCH_HEAD
+   npm ci
+   npm run build
+   npm run smoke:stdio -- --read-only
+   ```
+
+2. 确认命令成功，输出包含 `get_sync_status` 且没有 `create_note`。按[获取 Authorization](#获取-authorization)取得凭据，将下面的路径替换为刚构建的绝对路径。
 
    ```json
    {
      "mcpServers": {
        "flomo": {
-         "command": "npx",
-         "args": ["-y", "flomo-web-mcp"],
+         "command": "node",
+         "args": ["/absolute/path/flomo-web-mcp/dist/index.js"],
          "env": {
+           "FLOMO_READ_ONLY": "true",
            "FLOMO_AUTHORIZATION": "Bearer your-token-here"
          }
        }
      }
    }
-   ```
-
-   使用 Claude Code 时，也可以直接运行：
-
-   ```bash
-   claude mcp add flomo -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
    ```
 
 3. 重启客户端，然后直接问它，例如“看看我最近的 flomo 笔记”或“帮我随机翻一条带 #读书 的 memo”。
@@ -48,20 +58,21 @@
 
 | 工具 | 说明 |
 | --- | --- |
-| `list_notes` | 列出最近 memo，按创建时间倒序。 |
+| `get_sync_status` | 本地查看同步进度、上次提交时间与覆盖范围，不读取正文。 |
+| `list_notes` | 列出近期或历史笔记，默认按创建时间倒序。 |
 | `search_notes` | 按关键词搜索最近 memo；传入 `scope: "all_synced_notes"` 时搜索已同步缓存。 |
 | `get_note` | 按 `slug` 获取单条 memo；支持 `scope`，传入 `includeHtml: true` 时额外返回原始富文本 HTML。 |
 | `list_tags` | 列出 tag 及使用次数，按次数降序；支持 `scope`。 |
 | `sync_notes` | 同步 memo 到本地内存缓存，只返回同步统计；已有缓存时只拉取上次同步后的变更，`full: true` 强制全量重建。 |
 | `random_note` | 从全量同步缓存中随机返回一条；缓存不存在或超过 10 分钟时先刷新。支持 `tags`、`excludeTags` 和 `refresh`，刷新失败时回退当前会话缓存。 |
-| `create_note` | 新建 memo，可附带 `tags`。 |
+| `create_note` | 仅在允许写入时可见。新建 memo，可附带 `tags`。 |
 | `ping` | 检查 server 是否可用。 |
 
 工具返回紧凑 JSON。为节省上下文，memo 默认只返回保留了换行和列表结构的 `content`，不含原始 `html`。
 
 ### 最近 memo 与全量同步
 
-默认情况下，`list_notes`、`search_notes`、`get_note` 和 `list_tags` 只查看 flomo Web 返回的最近一批 memo。需要覆盖全部 memo 时，先调用 `sync_notes` 建立缓存，再在这些工具中传入：
+列表、搜索、按 slug 读取和标签统计默认只看近期。查询历史时传入以下参数，首次或过期时自动同步。
 
 ```json
 {
@@ -69,9 +80,11 @@
 }
 ```
 
+用 `scope.complete` 判断覆盖范围，未读完时调用 `sync_notes`。列表和搜索支持 `projection: "metadata"`，再按需调用 `get_note`。有余页时保持条件不变，将 `page.nextCursor` 作为 `cursor` 传入。详见[读取、筛选和写入风险](docs/read-first.md)与[部署和实测范围](docs/operations.md)。
+
 首次同步会拉取全部 memo；之后再调用 `sync_notes`（包括 `random_note` 的自动刷新）只拉取上次同步之后新增、修改或删除的 memo，并合并进缓存。返回值中的 `mode` 为 `full` 或 `incremental`，`synced` 是本次新增或更新的数量，`removed` 是本次移除的已删除 memo 数量，`totalCached` 是缓存总数。
 
-`sync_notes` 支持 `pageSize`（最大 200）和 `maxPages`（最大 100）。如果达到页数上限，返回值中的 `complete` 为 `false`，再次调用会从中断处继续。缓存看起来不对时，可以传入 `full: true` 丢弃缓存重新同步。
+`sync_notes` 支持 `pageSize`（最大 200）和 `maxPages`（最大 100）。如果达到页数上限，返回值中的 `complete` 为 `false`，再次调用会从中断处继续。返回值中的 `stopReason` 说明本次同步为什么停下：`end` 表示已读到末尾，`max_pages` 表示达到页数上限。如果 flomo 返回的分页无法继续读取（满页却缺少续读位置，或续读位置没有前进），同步会以 `PARSER_FAILED` 失败，原有缓存保持不变。缓存看起来不对时，可以传入 `full: true` 丢弃缓存重新同步。
 
 `random_note` 可传入 `tags` 作为白名单、`excludeTags` 作为黑名单；父级 tag 会匹配其层级子 tag，黑名单优先。`refresh: true` 强制同步，`refresh: false` 始终使用现有缓存：
 
@@ -96,41 +109,7 @@
 
 ## 安装
 
-### 通过 npx 运行（推荐）
-
-即[快速开始](#快速开始)中的配置，不需要单独安装，`npx` 会使用 npm 上的最新版本。
-
-### 通过 npm 全局安装
-
-```bash
-npm install -g flomo-web-mcp
-```
-
-然后在客户端配置中把 `command` 改为 `flomo-web-mcp`，并去掉 `args`：
-
-```json
-{
-  "mcpServers": {
-    "flomo": {
-      "command": "flomo-web-mcp",
-      "env": {
-        "FLOMO_AUTHORIZATION": "Bearer your-token-here"
-      }
-    }
-  }
-}
-```
-
-### 从源码运行
-
-```bash
-git clone https://github.com/godisabug/flomo-web-mcp.git
-cd flomo-web-mcp
-npm install
-npm run build
-```
-
-客户端配置中使用 `"command": "node"`，`args` 填构建产物的绝对路径，例如 `["D:/Projects/flomo-web-mcp/dist/index.js"]`。运行 `npm run verify` 可以执行完整本地验证。
+按照[快速开始](#快速开始)构建并验证。升级后重新运行只读检查。启动目录下的旧配置不会自动启用只读。
 
 ## 配置
 

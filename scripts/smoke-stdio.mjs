@@ -4,7 +4,18 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const expectedTools = ["create_note", "get_note", "list_notes", "list_tags", "ping", "random_note", "search_notes", "sync_notes"];
+const readOnly = process.argv.includes("--read-only");
+const expectedTools = [
+  "create_note",
+  "get_note",
+  "get_sync_status",
+  "list_notes",
+  "list_tags",
+  "ping",
+  "random_note",
+  "search_notes",
+  "sync_notes",
+];
 
 const client = new Client({
   name: "flomo-web-mcp-stdio-smoke",
@@ -26,6 +37,7 @@ const transport = new StdioClientTransport({
     SystemRoot: process.env.SystemRoot ?? "",
     WINDIR: process.env.WINDIR ?? "",
     FLOMO_TIMEZONE: "Asia/Shanghai",
+    ...(readOnly ? { FLOMO_READ_ONLY: "true" } : {}),
     LOG_LEVEL: "error",
   },
   stderr: "pipe",
@@ -40,7 +52,11 @@ try {
 
   const tools = await client.listTools();
   const toolNames = tools.tools.map((tool) => tool.name).sort();
-  assertEqual(toolNames, expectedTools, "stdio tool list mismatch");
+  assertEqual(
+    toolNames,
+    readOnly ? expectedTools.filter((name) => name !== "create_note") : expectedTools,
+    "stdio tool list mismatch",
+  );
 
   const result = await client.callTool({ name: "ping", arguments: {} });
   const text = result.content.find((item) => item.type === "text")?.text ?? "{}";

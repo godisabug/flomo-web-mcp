@@ -1,3 +1,4 @@
+import { loadHistory } from "./history.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Memo } from "../models/memo.js";
 import type { FlomoReadClient } from "../types/flomo.js";
@@ -18,12 +19,14 @@ export function registerListTagsTool(server: McpServer, readClient: FlomoReadCli
     async ({ scope }) =>
       runJsonTool(async () => {
         if (scope === "all_synced_notes") {
-          const memos = await readClient.listSynced();
-          const status = readClient.getSyncStatus();
+          const { items: memos, status, refresh } = await loadHistory(readClient, {
+            force: readClient.supportsSnapshotQueries?.(scope) === true ? undefined : false,
+          });
           return {
             ok: true,
             memoCount: memos.length,
             tags: countTags(memos),
+            refresh,
             scope: allSyncedNotesScope(status.complete, status.syncedAt),
           };
         }
@@ -39,7 +42,7 @@ export function registerListTagsTool(server: McpServer, readClient: FlomoReadCli
   );
 }
 
-function countTags(memos: Memo[]): Array<{ tag: string; count: number }> {
+function countTags(memos: readonly Memo[]): Array<{ tag: string; count: number }> {
   const counts = new Map<string, number>();
   for (const memo of memos) {
     for (const tag of memo.tags) {

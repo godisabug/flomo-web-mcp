@@ -4,6 +4,7 @@ import { z } from "zod";
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface EnvConfig {
+  readOnly?: boolean;
   authorization?: string;
   cookie?: string;
   userAgent: string;
@@ -23,6 +24,7 @@ export interface EnvConfig {
 const LogLevelSchema = z.enum(["debug", "info", "warn", "error"]);
 
 const EnvSchema = z.object({
+  FLOMO_READ_ONLY: z.enum(["true", "false"]).optional(),
   FLOMO_AUTHORIZATION: z.string().optional(),
   FLOMO_COOKIE: z.string().optional(),
   FLOMO_USER_AGENT: z.string().optional(),
@@ -52,6 +54,7 @@ export function loadEnv(env: Record<string, string | undefined> = process.env): 
   validateTimezone(timezone);
 
   return {
+    readOnly: parsed.FLOMO_READ_ONLY === undefined ? undefined : parsed.FLOMO_READ_ONLY === "true",
     authorization: emptyToUndefined(parsed.FLOMO_AUTHORIZATION),
     cookie: emptyToUndefined(parsed.FLOMO_COOKIE),
     userAgent: parsed.FLOMO_USER_AGENT?.trim() || "Mozilla/5.0",

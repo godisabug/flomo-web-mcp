@@ -3,7 +3,7 @@ import type { Memo } from "../models/memo.js";
 import { parseMemo } from "../parsers/memoParser.js";
 import { normalizeTags } from "../parsers/tagParser.js";
 import type { FlomoWriteClient } from "../types/flomo.js";
-import { FlomoRequestError } from "../utils/errors.js";
+import { FlomoRequestError, WriteNotAppliedError } from "../utils/errors.js";
 import { buildFlomoWebQuery, getFlomoTz } from "./flomoWeb.js";
 import type { FlomoHttpClient } from "./http.js";
 
@@ -17,8 +17,11 @@ export class BearerFlomoWriteClient implements FlomoWriteClient {
   ) {}
 
   async create(input: { content: string; tags?: string[] }): Promise<Memo> {
+    if (this.config.readOnly) {
+      throw new WriteNotAppliedError("BAD_REQUEST", "当前实例为只读，禁止创建笔记。");
+    }
     if (!input.content.trim()) {
-      throw new FlomoRequestError("BAD_REQUEST", "memo content 不能为空。");
+      throw new WriteNotAppliedError("BAD_REQUEST", "memo content 不能为空。");
     }
 
     const content = formatCreateContent(input.content, input.tags);

@@ -14,6 +14,9 @@ export interface SyncNotesOptions {
   full?: boolean;
 }
 
+/** Why a sync stopped normally: it read to the end, or it reached its page limit. */
+export type SyncStopReason = "end" | "max_pages";
+
 export interface SyncNotesResult {
   mode: "full" | "incremental";
   /** Memos added or updated by this run. */
@@ -23,6 +26,8 @@ export interface SyncNotesResult {
   totalCached: number;
   pages: number;
   complete: boolean;
+  /** complete is true exactly when this is "end". */
+  stopReason?: SyncStopReason;
   syncedAt: string;
   nextCursor?: MemoPageCursor;
 }
@@ -36,6 +41,12 @@ export interface SyncNotesStatus {
 }
 
 export interface FlomoReadClient {
+  /** Changes when a local write invalidates cached and in-flight recent batches. */
+  readonly recentGeneration?: number;
+  /** Opt into snapshot queries for a scope even before the first batch has loaded. */
+  supportsSnapshotQueries?(scope: NotesScopeSource, operation?: "detail"): boolean;
+  /** Same array identity until this snapshot is replaced, including on local creation. */
+  currentItems?(scope: NotesScopeSource): readonly Memo[] | undefined;
   list(limit?: number): Promise<Memo[]>;
   search(query: string, limit?: number): Promise<Memo[]>;
   getBySlug(slug: string): Promise<Memo | null>;
@@ -44,6 +55,7 @@ export interface FlomoReadClient {
   searchSynced(query: string, limit?: number): Promise<Memo[]>;
   listSynced(): Promise<Memo[]>;
   getSyncedBySlug(slug: string): Promise<Memo | null>;
+  isSyncing?(): boolean;
   getSyncStatus(): SyncNotesStatus;
 }
 

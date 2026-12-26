@@ -15,7 +15,7 @@ export interface RandomMemoSelection {
 export type RandomSource = () => number;
 
 export function selectRandomMemo(
-  items: Memo[],
+  items: readonly Memo[],
   filters: RandomMemoFilters = {},
   rng: RandomSource = Math.random,
 ): RandomMemoSelection {
@@ -23,7 +23,7 @@ export function selectRandomMemo(
     tags: normalizeTags(filters.tags),
     excludeTags: normalizeTags(filters.excludeTags),
   };
-  const candidates = items.filter((memo) => matchesFilters(memo, normalizedFilters));
+  const candidates = items.filter((memo) => matchesTags(memo, normalizedFilters));
   if (candidates.length === 0) {
     return { memo: null, filters: normalizedFilters, candidateCount: 0 };
   }
@@ -31,17 +31,14 @@ export function selectRandomMemo(
   return { memo: candidates[index] ?? null, filters: normalizedFilters, candidateCount: candidates.length };
 }
 
-function matchesFilters(memo: Memo, filters: { tags: string[]; excludeTags: string[] }): boolean {
-  if (filters.tags.length > 0 && !matchesAnyRequestedTag(memo.tags, filters.tags)) {
-    return false;
-  }
-  return filters.excludeTags.length === 0 || !matchesAnyRequestedTag(memo.tags, filters.excludeTags);
-}
-
-function matchesAnyRequestedTag(memoTags: string[], requestedTags: string[]): boolean {
-  return requestedTags.some((requestedTag) =>
-    memoTags.some((memoTag) => memoTag === requestedTag || memoTag.startsWith(`${requestedTag}/`)),
-  );
+export function matchesTags(
+  memo: Memo,
+  filters: { tags: string[]; excludeTags: string[] },
+  mode: "any" | "all" = "any",
+): boolean {
+  const matches = (tag: string) => memo.tags.some((value) => value === tag || value.startsWith(tag + "/"));
+  if (filters.excludeTags.some(matches)) return false;
+  return !filters.tags.length || (mode === "all" ? filters.tags.every(matches) : filters.tags.some(matches));
 }
 
 function clampRandomIndex(value: number, length: number): number {

@@ -1,7 +1,7 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Memo } from "../models/memo.js";
-import { toPublicError } from "../utils/errors.js";
+import { MissingAuthorizationError, toReadError, WriteNotAppliedError } from "../utils/errors.js";
 
 export type ToolResponse = CallToolResult;
 
@@ -22,7 +22,7 @@ export const scopeSchema = z
   .enum(["recent_notes", "all_synced_notes"])
   .optional()
   .describe(
-    'Where to look. "recent_notes" (default) uses the recent batch from flomo Web; "all_synced_notes" uses the session cache built by sync_notes.',
+    'Where to look. "recent_notes" (default) uses the recent batch from flomo Web; "all_synced_notes" refreshes missing or stale history on demand.',
   );
 
 /** Drops the raw rich-text html unless requested; content already keeps the memo's line structure. */
@@ -72,14 +72,29 @@ export function jsonToolResponse(value: unknown, isError = false): ToolResponse 
   } satisfies CallToolResult;
 }
 
-export async function runJsonTool(action: () => Promise<unknown>): Promise<ToolResponse> {
+export async function runJsonTool(
+  action: () => Promise<unknown>,
+  operation: "read" | "create" = "read",
+): Promise<ToolResponse> {
   try {
     return jsonToolResponse(await action());
   } catch (error) {
+    const detail = toReadError(error);
     return jsonToolResponse(
       {
         ok: false,
-        error: toPublicError(error),
+        error: {
+          ...detail,
+          retryable: operation === "read" && detail.retryable,
+          ...(operation === "create"
+            ? {
+                outcome:
+                  error instanceof WriteNotAppliedError || error instanceof MissingAuthorizationError
+                    ? "not_applied"
+                    : "unknown",
+              }
+            : {}),
+        },
       },
       true,
     );

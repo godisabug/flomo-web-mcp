@@ -1,6 +1,7 @@
 export type FlomoErrorCode =
   | "AUTH_EXPIRED"
   | "BAD_REQUEST"
+  | "CURSOR_EXPIRED"
   | "SIGN_INVALID"
   | "PARSER_FAILED"
   | "RATE_LIMITED"
@@ -33,6 +34,10 @@ export class FlomoRequestError extends FlomoError {
   }
 }
 
+export class MissingAuthorizationError extends FlomoAuthError {}
+
+export class WriteNotAppliedError extends FlomoRequestError {}
+
 export class FlomoParseError extends FlomoError {
   constructor(message = "flomo 返回结构解析失败，内部接口可能已经变化。", options?: { cause?: unknown }) {
     super("PARSER_FAILED", message, options);
@@ -52,4 +57,9 @@ export function toPublicError(error: unknown): { code: FlomoErrorCode | "UNKNOWN
     code: "UNKNOWN",
     message: "未知错误。",
   };
+}
+
+export function toReadError(error: unknown) {
+  const detail = toPublicError(error);
+  return { ...detail, retryable: detail.code === "RATE_LIMITED" || detail.code === "REQUEST_TIMEOUT" };
 }

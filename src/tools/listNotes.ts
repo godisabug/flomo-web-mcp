@@ -1,23 +1,19 @@
+import { queryFields, queryNotes } from "./query.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FlomoReadClient } from "../types/flomo.js";
-import { limitSchema, readOnlyToolAnnotations, recentNotesScope, runJsonTool, toPublicMemos } from "./common.js";
+import { readOnlyToolAnnotations, runJsonTool } from "./common.js";
 
 export function registerListNotesTool(server: McpServer, readClient: FlomoReadClient): void {
   server.registerTool(
     "list_notes",
     {
-      title: "List recent flomo notes",
-      description: "List recent notes from flomo, newest first.",
+      title: "List flomo notes",
+      description: "List recent notes or synced history, newest first.",
       inputSchema: {
-        limit: limitSchema,
+        ...queryFields,
       },
       annotations: readOnlyToolAnnotations,
     },
-    async ({ limit }) =>
-      runJsonTool(async () => ({
-        ok: true,
-        items: toPublicMemos(await readClient.list(limit)),
-        scope: recentNotesScope(),
-      })),
+    async (args) => runJsonTool(() => queryNotes(readClient, args)),
   );
 }

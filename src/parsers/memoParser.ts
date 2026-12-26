@@ -63,8 +63,7 @@ export function parseMemo(raw: unknown, baseUrl = "https://flomoapp.com", timezo
   ]);
   const url = pickString(raw, ["url", "link", "share_url"]) ?? buildMemoUrl(baseUrl, slug);
   const createdAt = normalizeDate(raw.created_at ?? raw.createdAt ?? raw.created_time ?? raw.created, timezone) ?? "";
-  const updatedAt =
-    normalizeDate(raw.updated_at ?? raw.updatedAt ?? raw.updated_time ?? raw.modified_at ?? raw.modified, timezone) ?? createdAt;
+  const updatedAt = memoUpdatedAt(raw, timezone);
   const files = extractMemoFiles(raw);
 
   return {
@@ -155,14 +154,21 @@ function normalizeMemoFile(value: unknown, sourceKey: string): MemoFile | undefi
   return Object.keys(file).length > 0 ? file : undefined;
 }
 
+export function memoUpdatedAt(raw: Record<string, unknown>, timezone: string): string {
+  const updated = raw.updated_at ?? raw.updatedAt ?? raw.updated_time ?? raw.modified_at ?? raw.modified;
+  return normalizeDate(updated, timezone) ?? "";
+}
+
 function normalizeDate(value: unknown, timezone: string): string | undefined {
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) value = Number(value);
   if (typeof value === "string" && value.trim()) {
     const parsed = parseDateTimeInTimeZone(value, timezone);
-    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     const milliseconds = value < 1_000_000_000_000 ? value * 1000 : value;
-    return new Date(milliseconds).toISOString();
+    const date = new Date(milliseconds);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
   }
   return undefined;
 }

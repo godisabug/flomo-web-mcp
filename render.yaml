@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: flomo-read
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node dist/remote/index.js
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    disk:
+      name: grants
+      mountPath: /opt/render/project/src/state
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22.22.0"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: STATE_FILE
+        value: /opt/render/project/src/state/grants.json
+      - key: FLOMO_READ_ONLY
+        value: "true"
+      - key: OAUTH_CLIENT_ID
+        value: claude
+      - key: OAUTH_CLIENT_SECRET
+        generateValue: true
+      - key: FLOMO_AUTHORIZATION
+        sync: false
+      - key: OAUTH_APPROVAL_PASSWORD
+        sync: false

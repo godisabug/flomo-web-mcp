@@ -32,6 +32,7 @@ describe("createFlomoMcpServer", () => {
       expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
         "create_note",
         "get_note",
+        "get_sync_status",
         "list_notes",
         "list_tags",
         "ping",
@@ -104,6 +105,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 0,
           pages: 0,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -186,6 +188,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 1,
           pages: 1,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -288,6 +291,8 @@ describe("createFlomoMcpServer", () => {
       },
     } satisfies FlomoReadClient;
 
+    // This host offers snapshot pagination only for recent notes.
+    Object.assign(readClient, { currentItems: (scope: string) => scope === "recent_notes" ? [] : undefined });
     registerSyncNotesTool(server, readClient);
     registerSearchNotesTool(server, readClient);
 
@@ -298,6 +303,7 @@ describe("createFlomoMcpServer", () => {
       const syncResult = await client.callTool({ name: "sync_notes", arguments: { pageSize: 200, maxPages: 3 } });
       const syncPayload = parseToolJson(syncResult);
       expect(syncPayload).toMatchObject({
+        stopReason: "end",
         ok: true,
         synced: 12,
         totalCached: 12,
@@ -361,6 +367,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 1,
           pages: 1,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -439,7 +446,7 @@ describe("createFlomoMcpServer", () => {
       async syncAll() {
         syncCalls += 1;
         synced = true;
-        return { mode: "full" as const, removed: 0, synced: 1, totalCached: 1, pages: 1, complete: true, syncedAt };
+        return { mode: "full" as const, removed: 0, synced: 1, totalCached: 1, pages: 1, complete: true, stopReason: "end" as const, syncedAt };
       },
       async searchSynced() { return []; },
       async listSynced() { return [memo]; },
@@ -505,6 +512,7 @@ describe("createFlomoMcpServer", () => {
           totalCached: 4,
           pages: 1,
           complete: true,
+          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },

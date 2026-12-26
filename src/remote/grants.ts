@@ -74,6 +74,11 @@ export class GrantStore {
     return { ok: false };
   }
 
+  revoke(gid: string): void {
+    const grant = this.grants.get(gid);
+    if (grant && !grant.revoked) this.set(gid, { ...grant, revoked: true });
+  }
+
   /** False when the sign-in is unknown, expired or revoked. */
   isActive(gid: string): boolean {
     const grant = this.grants.get(gid);

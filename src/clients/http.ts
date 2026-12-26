@@ -1,6 +1,6 @@
 import type { EnvConfig } from "../config/env.js";
 import { requireAuthorization } from "../utils/auth.js";
-import { FlomoAuthError, FlomoParseError, FlomoRequestError } from "../utils/errors.js";
+import { FlomoAuthError, FlomoParseError, FlomoRequestError, WriteNotAppliedError } from "../utils/errors.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BAD_REQUEST_MESSAGE = "flomo 请求体不符合当前接口要求。";
@@ -14,6 +14,14 @@ export class FlomoHttpClient {
 
   async requestJson<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
     const url = this.toUrl(endpoint);
+    let headers: Headers;
+    try {
+      headers = this.buildHeaders(init.headers);
+    } catch (error) {
+      if (error instanceof FlomoAuthError) throw error;
+      // Header validation failures can quote credentials. Never propagate the raw message.
+      throw new WriteNotAppliedError("REMOTE_CHANGED", "flomo 请求失败，网络请求未完成。");
+    }
     const abort = this.buildAbortSignal(init.signal);
     let response: Response;
     let text: string;
@@ -21,7 +29,7 @@ export class FlomoHttpClient {
     try {
       response = await fetch(url, {
         ...init,
-        headers: this.buildHeaders(init.headers),
+        headers,
         signal: abort.signal,
       });
       text = await response.text();
@@ -91,18 +99,17 @@ export class FlomoHttpClient {
   }
 
   private toUrl(endpoint: string): string {
-    if (/^https?:\/\//i.test(endpoint)) {
-      const url = new URL(endpoint);
-      const baseUrl = new URL(this.config.baseUrl);
-      if (url.origin !== baseUrl.origin) {
-        throw new FlomoRequestError("BAD_REQUEST", "FLOMO endpoint 必须是相对路径或与 FLOMO_BASE_URL 同源。");
-      }
-
-      return url.toString();
+    const base = this.config.baseUrl;
+    const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    const target = /^https?:\/\//i.test(endpoint) ? endpoint : base + path;
+    if (!URL.canParse(base) || !URL.canParse(target)) {
+      throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 地址无效。");
     }
-
-    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-    return `${this.config.baseUrl}${normalizedEndpoint}`;
+    const url = new URL(target);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.origin !== new URL(base).origin) {
+      throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 必须是相对路径或与 FLOMO_BASE_URL 同源。");
+    }
+    return url.href;
   }
 
   private get webBaseUrl(): string {

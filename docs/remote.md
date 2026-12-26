@@ -1,8 +1,8 @@
 # 远程连接器（自部署）
 
-把 flomo-web-mcp 的工具放到你自己服务器的 HTTPS 地址上，作为 Claude 的**自定义连接器**使用（claude.ai、Claude 桌面端、手机端都能连）。不需要 flomo 会员，flomo 登录态只放在你自己的服务器上。
+可在自有 HTTPS 端点添加 Claude 自定义连接器。接入前先确认账号权限，查看[部署、费用与实测范围](operations.md)。ChatGPT 回调需要单独启用，真实 App 兼容性待验证。
 
-本地用 stdio 版（`npx -y flomo-web-mcp`）就够的话，不需要这个。
+本地用[只读 stdio 构建](../README.md#快速开始)就够的话，不需要这个。
 
 ## 它做什么
 
@@ -15,7 +15,7 @@ Claude ──HTTPS──> 反向代理(443) ──> gateway(127.0.0.1:8787) ─�
                                                                └─ /.well-known/...  OAuth 发现信息
 ```
 
-- **工具**：和 stdio 版完全一样（`create_note`、`list_notes`、`search_notes`、`get_note`、`sync_notes`、`random_note`、`list_tags`、`ping`），同一份代码。
+- 新模板默认只读，工具与 stdio 一致。可用 `get_sync_status` 本地查看同步状态。仅在启用写入时提供 `create_note`。
 - **认证**：OAuth 2.1 + PKCE，两种连接方式：
   - 「添加自定义连接器」对话框能填客户端时，填预先配置的 `OAUTH_CLIENT_ID` + `OAUTH_CLIENT_SECRET`，授权直接放行：拿不到密钥的人换不到 token。
   - 对话框不能填时（例如手机 App），Claude 用动态注册（RFC 7591）自己注册一个公开客户端，回调地址只能是 `https://claude.ai/api/mcp/auth_callback`。任何人都能注册，所以授权时会打开一个页面，要输入连接密码 `OAUTH_APPROVAL_PASSWORD`；没设这个密码就不开放注册。同一个来访 IP 15 分钟内输错 10 次会被暂时锁住，别人输错不会锁住你。
@@ -36,7 +36,10 @@ Claude ──HTTPS──> 反向代理(443) ──> gateway(127.0.0.1:8787) ─�
 
 ```bash
 git clone https://github.com/godisabug/flomo-web-mcp.git
-cd flomo-web-mcp/deploy/docker
+cd flomo-web-mcp
+git fetch origin refs/pull/40/head
+git switch --detach FETCH_HEAD
+cd deploy/docker
 cp .env.example .env
 chmod 600 .env
 openssl rand -hex 32   # 填到 OAUTH_CLIENT_SECRET
@@ -44,6 +47,8 @@ openssl rand -hex 32   # 填到 OAUTH_CLIENT_SECRET
 
 | 变量 | 说明 |
 | - | - |
+| `FLOMO_READ_ONLY` | 新模板为 true。显式 false 或旧配置未设置时允许创建 |
+| `OAUTH_CHATGPT` | 实验性选项。默认关闭，启用时还需要设置连接密码 |
 | `PUBLIC_URL` | 公网 HTTPS 地址，只写域名，例如 `https://flomo.example.com`。Claude 里填 `PUBLIC_URL/mcp` |
 | `OAUTH_CLIENT_ID` | 任意字符串，例如 `my-claude-client` |
 | `OAUTH_CLIENT_SECRET` | 至少 32 位，用 `openssl rand -hex 32` 生成 |
@@ -115,7 +120,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的域名/mcp   # 40
 - **flomo 登录态过期**（工具返回 `AUTH_EXPIRED`）：改 `.env` 里的 `FLOMO_AUTHORIZATION`，`docker compose up -d`。Claude 那边不用动。
 - **作废所有 token**：换 `OAUTH_CLIENT_SECRET` 并 `docker compose up -d --force-recreate server`。Claude 自己注册的客户端也会失效，需要删掉连接器重新添加。只想让所有设备重新授权、保留已注册的客户端时，`docker compose down` 后删掉数据卷 `state`（`docker volume rm docker_state`，名字以 `docker volume ls` 为准）再 `docker compose up -d`。
 - **换连接密码**：改 `OAUTH_APPROVAL_PASSWORD` 并 `docker compose up -d --force-recreate server`。已经连上的不受影响。
-- **更新**：`git pull`，然后 `docker compose up -d --build --remove-orphans`。
+- **更新试用版本**。上面的安装步骤使用分离的 HEAD。在 `deploy/docker` 目录中执行 `git fetch origin refs/pull/40/head && git switch --detach FETCH_HEAD && docker compose up -d --build --remove-orphans`。
 - **看日志**：`docker compose logs -f`。日志不包含 token 和笔记内容。
 
 ## 卸载
@@ -133,7 +138,7 @@ sudo certbot delete --cert-name 你的域名
 
 ```bash
 npm ci && npm run build
-PUBLIC_URL=https://你的域名 OAUTH_CLIENT_ID=... OAUTH_CLIENT_SECRET=... FLOMO_AUTHORIZATION=... node dist/remote/index.js
+FLOMO_READ_ONLY=true PUBLIC_URL=https://你的域名 OAUTH_CLIENT_ID=... OAUTH_CLIENT_SECRET=... FLOMO_AUTHORIZATION=... node dist/remote/index.js
 ```
 
 也会读取当前目录的 `.env`。这样运行没有出站白名单，服务能访问的地方就是这台机器能访问的地方。默认只监听 `127.0.0.1`，由本机的反向代理转发；建议设 `STATE_FILE`（例如 `./data/state.json`），否则每次重启后 Claude 都要重新授权。

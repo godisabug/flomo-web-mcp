@@ -1,10 +1,10 @@
 import type { EnvConfig } from "../config/env.js";
-import { FlomoAuthError } from "./errors.js";
+import { MissingAuthorizationError } from "./errors.js";
 
 export function requireAuthorization(config: EnvConfig): string {
   const authorization = normalizeAuthorization(config.authorization);
   if (!authorization) {
-    throw new FlomoAuthError("未配置 FLOMO_AUTHORIZATION，请先从 flomo Web 抓取 Bearer Token。");
+    throw new MissingAuthorizationError("未配置 FLOMO_AUTHORIZATION，请先从 flomo Web 抓取 Bearer Token。");
   }
   return authorization;
 }

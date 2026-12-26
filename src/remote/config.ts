@@ -6,6 +6,7 @@ export interface ConnectorConfig {
   host: string;
   port: number;
   oauthClientId: string;
+  chatGPT?: boolean;
   oauthClientSecret: string;
   /** Turns on dynamic client registration, with this password asked for on every sign-in. */
   oauthApprovalPassword?: string;
@@ -19,7 +20,7 @@ const MIN_SECRET_LENGTH = 32;
 const MIN_APPROVAL_PASSWORD_LENGTH = 12;
 
 export function loadConnectorConfig(env: NodeJS.ProcessEnv = process.env): ConnectorConfig {
-  const publicUrl = parsePublicUrl(required(env, "PUBLIC_URL"));
+  const publicUrl = parsePublicUrl(env.PUBLIC_URL?.trim() || env.RENDER_EXTERNAL_URL?.trim() || required(env, "PUBLIC_URL"));
   const oauthClientId = required(env, "OAUTH_CLIENT_ID");
   const oauthClientSecret = required(env, "OAUTH_CLIENT_SECRET");
   if (oauthClientSecret.length < MIN_SECRET_LENGTH) {
@@ -37,6 +38,7 @@ export function loadConnectorConfig(env: NodeJS.ProcessEnv = process.env): Conne
     host: env.HOST?.trim() || "127.0.0.1",
     port: parseInteger(env.PORT, 8787, "PORT"),
     oauthClientId,
+    chatGPT: env.OAUTH_CHATGPT === "true",
     oauthClientSecret,
     oauthApprovalPassword,
     trustProxy: parseInteger(env.TRUST_PROXY, 1, "TRUST_PROXY", 0),
