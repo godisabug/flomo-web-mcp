@@ -54,7 +54,7 @@ export function createFlomoMcpServer(config: EnvConfig, clients: FlomoClients = 
       }),
   );
 
-  registerCreateNoteTool(server, writeClient);
+  if (!config.readOnly) registerCreateNoteTool(server, writeClient);
   registerListNotesTool(server, readClient);
   registerSyncNotesTool(server, readClient);
   registerRandomNoteTool(server, readClient);

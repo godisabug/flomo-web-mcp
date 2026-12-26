@@ -17,6 +17,9 @@ export class BearerFlomoWriteClient implements FlomoWriteClient {
   ) {}
 
   async create(input: { content: string; tags?: string[] }): Promise<Memo> {
+    if (this.config.readOnly) {
+      throw new FlomoRequestError("BAD_REQUEST", "当前实例为只读，禁止创建笔记。");
+    }
     if (!input.content.trim()) {
       throw new FlomoRequestError("BAD_REQUEST", "memo content 不能为空。");
     }

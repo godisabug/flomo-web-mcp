@@ -53,3 +53,18 @@ it("shares overlapping syncs and keeps another session's creation", async () => 
   expect((await call(a,"search_notes",{...historyScope,query:"sample"})).items).toHaveLength(2);
   expect(upstream).toHaveBeenCalledTimes(2);
 });
+
+it("blocks stale MCP and library writes before sending any request", async () => {
+  expect(loadEnv({FLOMO_READ_ONLY:"true"}).readOnly).toBe(true);
+  expect(loadEnv({FLOMO_READ_ONLY:"false"}).readOnly).toBe(false);
+  expect(loadEnv({}).readOnly).toBeUndefined();
+  expect(() => loadEnv({FLOMO_READ_ONLY:"yes"})).toThrow();
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch",upstream);
+  const app = instance(true);
+  const client = await app.connect();
+  expect((await client.listTools()).tools.map(t=>t.name)).not.toContain("create_note");
+  expect((await client.callTool({name:"create_note",arguments:{content:"hello"}})).isError).toBe(true);
+  await expect(app.writeClient.create({content:"hello"})).rejects.toMatchObject({code:"BAD_REQUEST"});
+  expect(upstream).not.toHaveBeenCalled();
+});

@@ -10,6 +10,8 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
 
 <!-- /shared -->
 
+Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `false` to enable it. Existing setups without the flag retain writes. Library hosts can set the boolean `readOnly`.
+
 ## Quick Start
 
 1. Get your `Authorization` value as described in [Getting Authorization](#getting-authorization).
@@ -22,6 +24,7 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
          "command": "npx",
          "args": ["-y", "flomo-web-mcp"],
          "env": {
+           "FLOMO_READ_ONLY": "true",
            "FLOMO_AUTHORIZATION": "Bearer your-token-here"
          }
        }
@@ -32,7 +35,7 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
    With Claude Code, you can run this instead:
 
    ```bash
-   claude mcp add flomo -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
+   claude mcp add flomo -e FLOMO_READ_ONLY=true -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
    ```
 
 3. Restart the client and just ask, e.g. "Show me my recent flomo notes" or "Pick a random memo tagged #reading".
@@ -114,6 +117,7 @@ Then set `command` to `flomo-web-mcp` and drop `args` in the client configuratio
     "flomo": {
       "command": "flomo-web-mcp",
       "env": {
+        "FLOMO_READ_ONLY": "true",
         "FLOMO_AUTHORIZATION": "Bearer your-token-here"
       }
     }

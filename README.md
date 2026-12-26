@@ -10,6 +10,8 @@
 
 <!-- /shared -->
 
+新配置设置 `FLOMO_READ_ONLY=true`，本实例隐藏并拒绝创建。设为 `false` 可创建，旧配置未设置时保留写入。库使用布尔值 `readOnly`。
+
 ## 快速开始
 
 1. 按[获取 Authorization](#获取-authorization)拿到你的 `Authorization`。
@@ -22,6 +24,7 @@
          "command": "npx",
          "args": ["-y", "flomo-web-mcp"],
          "env": {
+           "FLOMO_READ_ONLY": "true",
            "FLOMO_AUTHORIZATION": "Bearer your-token-here"
          }
        }
@@ -32,7 +35,7 @@
    使用 Claude Code 时，也可以直接运行：
 
    ```bash
-   claude mcp add flomo -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
+   claude mcp add flomo -e FLOMO_READ_ONLY=true -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
    ```
 
 3. 重启客户端，然后直接问它，例如“看看我最近的 flomo 笔记”或“帮我随机翻一条带 #读书 的 memo”。
@@ -114,6 +117,7 @@ npm install -g flomo-web-mcp
     "flomo": {
       "command": "flomo-web-mcp",
       "env": {
+        "FLOMO_READ_ONLY": "true",
         "FLOMO_AUTHORIZATION": "Bearer your-token-here"
       }
     }
