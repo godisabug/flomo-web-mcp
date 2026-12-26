@@ -32,7 +32,7 @@ Use Node.js 20.19.0 or newer.
 
 Pushing a `v*` tag starts [publish.yml](.github/workflows/publish.yml). The tagged commit must be on `main`. A read-only job checks the package name and exact version tag, confirms the version is unpublished, runs `npm run verify` and explicitly runs `npm run prepublishOnly` for the production dependency audit. A registry error stops the release.
 
-The publishing job alone has an OIDC token. It downloads the verified tarball by artifact ID and uses npm Trusted Publishing with lifecycle scripts disabled.
+The publishing job alone has an OIDC token. It downloads the verified tarball by artifact ID and uses npm Trusted Publishing with lifecycle scripts disabled. The same packaging check runs in CI on Node.js 24.
 
 npm Trusted Publishing is configured once on npmjs.com for:
 
@@ -51,10 +51,16 @@ git tag -a vX.Y.Z -m vX.Y.Z
 git push origin main --follow-tags
 ```
 
+## Pull request checks
+
+Every PR update and push to `main` runs `npm run verify` in UTC on Node.js 20.19.0, 22, 24 and 26. Node.js 24 also checks the package contents and workflow files. It reruns the tests in Asia/Shanghai. Node.js 26 reruns them in America/New_York to cover a host with daylight saving time. New PR updates supersede older CI runs for that PR. Manual reruns and default-branch runs stay independent.
+
+The disposable Compose job keeps its synthetic upstream, blocked-host check and token refresh after recreation. Only CI sets `COMPOSE_FILE` to apply [shorter health intervals](.github/compose.ci.yaml). Production keeps the image defaults.
+
 ## Dependency Security
 
 - `npm run verify` checks the code only. Dependency advisories are published continuously, so they are checked separately and never block unrelated changes.
-- `.github/workflows/audit.yml` runs `npm run audit:prod` and `npm run audit:all` when `package.json` or `package-lock.json` changes, and daily.
+- `.github/workflows/audit.yml` runs `npm run audit:prod` and `npm run audit:all` daily and on changes to package metadata, the lockfile, npm configuration or the audit workflow. Both reports run even if the first one finds an advisory.
 - Dependabot opens pull requests for vulnerable dependencies (security updates) and grouped weekly version updates. Review and merge them instead of running `npm audit fix` by hand.
 - `prepublishOnly` runs `npm run audit:prod`, so a release cannot be published while a runtime dependency has a moderate or higher advisory.
 
