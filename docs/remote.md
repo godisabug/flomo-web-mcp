@@ -120,7 +120,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的域名/mcp   # 40
 - **flomo 登录态过期**（工具返回 `AUTH_EXPIRED`）：改 `.env` 里的 `FLOMO_AUTHORIZATION`，`docker compose up -d`。Claude 那边不用动。
 - **作废所有 token**：换 `OAUTH_CLIENT_SECRET` 并 `docker compose up -d --force-recreate server`。Claude 自己注册的客户端也会失效，需要删掉连接器重新添加。只想让所有设备重新授权、保留已注册的客户端时，`docker compose down` 后删掉数据卷 `state`（`docker volume rm docker_state`，名字以 `docker volume ls` 为准）再 `docker compose up -d`。
 - **换连接密码**：改 `OAUTH_APPROVAL_PASSWORD` 并 `docker compose up -d --force-recreate server`。已经连上的不受影响。
-- **更新**：`git pull`，然后 `docker compose up -d --build --remove-orphans`。
+- **更新试用版本**。上面的安装步骤使用分离的 HEAD。在 `deploy/docker` 目录中执行 `git fetch origin refs/pull/40/head && git switch --detach FETCH_HEAD && docker compose up -d --build --remove-orphans`。
 - **看日志**：`docker compose logs -f`。日志不包含 token 和笔记内容。
 
 ## 卸载

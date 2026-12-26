@@ -816,9 +816,11 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
     { ...rows[0], slug: "outside", created_at: "2025-01-01T00:00:00+08:00" },
   );
   let writes = 0;
+  const positions: Array<[string | null, string | null]> = [];
   const upstream = createServer((req, res) => {
     if (req.method !== "GET") writes++;
     const params = new URL(req.url!, "http://localhost").searchParams;
+    positions.push([params.get("latest_slug"), params.get("latest_updated_at")]);
     const offset = rows.findIndex((r) => r.slug === params.get("latest_slug")) + 1;
     res.end(JSON.stringify({ data: rows.slice(offset, offset + Number(params.get("limit") ?? 200)) }));
   });
@@ -852,8 +854,11 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
         };
         expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
         const scope = "all_synced_notes";
+        positions.length = 0;
         expect(await call("sync_notes", { pageSize: 60, maxPages: 1 })).toMatchObject({ complete: false });
         expect(await call("sync_notes", {})).toMatchObject({ complete: true });
+        expect(positions).toHaveLength(2);
+        expect(positions[1]).toEqual([rows[59].slug, String(rows[59].updated_at)]);
         for (const name of ["list_notes", "search_notes"]) {
           const seen: string[] = [];
           let cursor: string | undefined;

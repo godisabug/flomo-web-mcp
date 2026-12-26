@@ -741,3 +741,22 @@ it("keeps a standalone local detail override independent of web sync", async () 
   expect(await call(client, "get_note", { ...historyScope, slug: "local" })).toMatchObject({ memo });
   expect(upstream).not.toHaveBeenCalled();
 });
+
+it("accepts standard HTTP dates without accepting calendar rollover", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        page(
+          { ...row("valid"), updated_at: "Mon, 01 Jan 2024 00:00:00 GMT" },
+          { ...row("invalid"), updated_at: "Fri, 30 Feb 2024 00:00:00 GMT" },
+        ),
+      ),
+  );
+  expect(await call(client, "list_notes", { updatedFrom: "2024-01-01T00:00:00Z" })).toMatchObject({
+    items: [{ slug: "valid", updatedAt: "2024-01-01T00:00:00.000Z" }],
+    excludedInvalidTime: 1,
+  });
+});

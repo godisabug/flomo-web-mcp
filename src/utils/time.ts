@@ -9,7 +9,12 @@ export function parseDateTimeInTimeZone(value: string, timezone: string): number
   const fields = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
     text,
   );
-  if (!fields) return Number.NaN;
+  if (!fields) {
+    // Round-trip IMF-fixdate so Date.parse cannot silently normalize an impossible date.
+    if (!text.endsWith(" GMT")) return Number.NaN;
+    const instant = new Date(text);
+    return instant.toUTCString() === text ? instant.getTime() : Number.NaN;
+  }
   const [, date, hour = "0", minute = "0", second = "0", fraction = "", zone] = fields;
   const parsed = new Date(date + "T00:00:00Z");
   if (
