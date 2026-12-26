@@ -25,7 +25,12 @@ function isCacheStale(status: SyncNotesStatus, now: number): boolean {
 
 export function sameHistory(a: SyncNotesStatus, b: SyncNotesStatus): boolean {
   return (
-    a.synced === b.synced && a.syncedAt === b.syncedAt && a.totalCached === b.totalCached && a.complete === b.complete
+    a.synced === b.synced &&
+    a.syncedAt === b.syncedAt &&
+    a.totalCached === b.totalCached &&
+    a.complete === b.complete &&
+    a.nextCursor?.latestSlug === b.nextCursor?.latestSlug &&
+    a.nextCursor?.latestUpdatedAt === b.nextCursor?.latestUpdatedAt
   );
 }
 
@@ -53,6 +58,7 @@ export async function loadHistory(
   }
   for (let attempt = 0; attempt < 2; attempt++) {
     const status = { ...client.getSyncStatus() };
+    if (status.nextCursor) status.nextCursor = { ...status.nextCursor };
     const snapshot =
       !read && client.supportsSnapshotQueries?.("all_synced_notes") === true
         ? client.currentItems?.("all_synced_notes")

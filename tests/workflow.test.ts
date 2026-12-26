@@ -672,25 +672,35 @@ it("keeps offline host lookups available before any successful sync", async () =
   expect(syncAll).not.toHaveBeenCalled();
 });
 
-it("expires history cursors when coverage alone changes without a sync timestamp", async () => {
-  const app = instance(true);
-  const status = { synced: true, complete: false, totalCached: 2 };
-  Object.assign(app.readClient, {
-    supportsSnapshotQueries: () => true,
-    currentItems: undefined,
-    getSyncStatus: () => status,
-    syncAll: async () => status,
-    listSynced: async () =>
-      ["a", "b"].map((slug) => ({ slug, content: "import", tags: [], url: "", createdAt: "", updatedAt: "" })),
-  });
-  const client = await app.connect();
-  const args = { ...historyScope, limit: 1 };
-  const first = await call(client, "list_notes", args);
-  status.complete = true;
-  expect(await call(client, "list_notes", { ...args, cursor: first.page.nextCursor })).toMatchObject({
-    error: { code: "CURSOR_EXPIRED" },
-  });
-});
+it.each(["complete", "slug", "time"])(
+  "expires history cursors when only %s changes without a sync timestamp",
+  async (change) => {
+    const app = instance(true);
+    const status = {
+      synced: true,
+      complete: false,
+      totalCached: 2,
+      nextCursor: { latestSlug: "a", latestUpdatedAt: 1 },
+    };
+    Object.assign(app.readClient, {
+      supportsSnapshotQueries: () => true,
+      currentItems: undefined,
+      getSyncStatus: () => status,
+      syncAll: async () => status,
+      listSynced: async () =>
+        ["a", "b"].map((slug) => ({ slug, content: "import", tags: [], url: "", createdAt: "", updatedAt: "" })),
+    });
+    const client = await app.connect();
+    const args = { ...historyScope, limit: 1 };
+    const first = await call(client, "list_notes", args);
+    if (change === "complete") status.complete = true;
+    if (change === "slug") status.nextCursor.latestSlug = "b";
+    if (change === "time") status.nextCursor.latestUpdatedAt++;
+    expect(await call(client, "list_notes", { ...args, cursor: first.page.nextCursor })).toMatchObject({
+      error: { code: "CURSOR_EXPIRED" },
+    });
+  },
+);
 
 it("does not infer missing update times from creation dates", async () => {
   const client = await instance(true).connect();
@@ -757,6 +767,25 @@ it("accepts standard HTTP dates without accepting calendar rollover", async () =
   );
   expect(await call(client, "list_notes", { updatedFrom: "2024-01-01T00:00:00Z" })).toMatchObject({
     items: [{ slug: "valid", updatedAt: "2024-01-01T00:00:00.000Z" }],
+    excludedInvalidTime: 1,
+  });
+});
+
+it("accepts a space before a numeric offset while validating the local date", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        page(
+          { ...row("valid"), updated_at: "2024-01-01 12:00:00 +08:00" },
+          { ...row("invalid"), updated_at: "2024-02-30 12:00:00 +08:00" },
+        ),
+      ),
+  );
+  expect(await call(client, "list_notes", { updatedFrom: "2024-01-01T00:00:00Z" })).toMatchObject({
+    items: [{ slug: "valid", updatedAt: "2024-01-01T04:00:00.000Z" }],
     excludedInvalidTime: 1,
   });
 });

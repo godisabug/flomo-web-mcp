@@ -727,6 +727,8 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
       await rebuilt.close();
     }
     expect((await callMcp(next.access_token)).status).toBe(200);
+    const otherLogin = await signIn();
+    expect((await callMcp(otherLogin.access_token)).status).toBe(200);
     const response = await fetch(base + "/revoke", {
       method: "POST",
       body: new URLSearchParams({
@@ -737,7 +739,7 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
     });
     expect(response.status).toBe(200);
     expect((await callMcp(next.access_token)).status).toBe(401);
-    expect((await callMcp((await signIn()).access_token)).status).toBe(200);
+    expect((await callMcp(otherLogin.access_token)).status).toBe(200);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
