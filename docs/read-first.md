@@ -33,3 +33,7 @@ Use projection metadata on list and search for slug, tags, URL and dates only. P
 在 stdio 和远程 OAuth 两端，以同一组合成笔记验收。先有界同步 60 条，显式续读到末尾。按东八区 2022 至 2024 三个自然年查询 work 子标签，排除 private。按创建时间升序每页 37 条，分别用列表和关键词搜索收集 126 个有序标识，再按需核对原文。
 
 The SDK integration test runs stdio and authenticated loopback HTTP against one synthetic upstream. Both list and keyword search must return the same 126 ordered IDs across four metadata pages with exact URLs, one selected source check and zero upstream writes. This does not certify a hosted App.
+
+旧版库宿主未提供 currentItems 时，原有列表、搜索和原文请求继续使用宿主的查询方法。旧接口只能返回截断后的列表或搜索结果，因此这些调用保留原响应格式。要启用快照分页，请实现 currentItems，为每次新提交或创建回填提供新的数组引用。
+
+Library hosts without currentItems retain their own list, search and lookup behavior for existing requests. Their capped list and search methods cannot signal remaining matches, so these calls retain the original response shape. Implement currentItems to opt into snapshot pagination and replace the array on every commit and creation.

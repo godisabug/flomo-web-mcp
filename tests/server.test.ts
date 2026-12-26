@@ -276,7 +276,7 @@ describe("createFlomoMcpServer", () => {
         ];
       },
       async listSynced() {
-        return this.searchSynced("sync");
+        return [];
       },
       async getSyncedBySlug() {
         return null;

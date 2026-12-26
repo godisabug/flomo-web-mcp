@@ -109,7 +109,12 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       items = current;
     } else {
       if (scope === "all_synced_notes" && entry.syncedAt !== status.syncedAt) expired();
-      items = scope === "recent_notes" ? await client.getRecentBatch() : await client.listSynced();
+      if (scope === "recent_notes") {
+        items = await client.getRecentBatch();
+      } else {
+        ({ items, status } = await loadHistory(client, { force: false }));
+        if (entry.syncedAt !== status.syncedAt) expired();
+      }
       if (fingerprint(items) !== entry.revision) expired();
     }
     ({ offset, refresh } = entry);
@@ -158,6 +163,26 @@ function select(items: readonly Memo[], conditions: Conditions) {
 }
 
 export async function queryNotes(client: FlomoReadClient, args: Query) {
+  // Older hosts own matching and ranking. Their capped results do not indicate whether more rows exist.
+  const originalRequest = Object.entries(args).every(
+    ([key, value]) => value === undefined || ["scope", "query", "limit"].includes(key),
+  );
+  if (!client.currentItems && originalRequest) {
+    const { query, limit, scope } = args;
+    if (scope !== "all_synced_notes") {
+      const items = query === undefined ? await client.list(limit) : await client.search(query, limit);
+      return { ok: true, items: toPublicMemos(items), scope: recentNotesScope() };
+    }
+    if (query !== undefined) {
+      const { items, status, refresh } = await loadHistory(client, { read: () => client.searchSynced(query, limit) });
+      return {
+        ok: true,
+        items: toPublicMemos([...items]),
+        scope: allSyncedNotesScope(status.complete, status.syncedAt),
+        refresh,
+      };
+    }
+  }
   const conditions = normalize(args);
   const { scope, limit } = conditions;
   const { items, offset, refresh, status, continueAt } = await readPageSource(client, conditions, args.cursor);

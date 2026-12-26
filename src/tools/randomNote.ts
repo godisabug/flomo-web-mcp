@@ -37,7 +37,7 @@ export function registerRandomNoteTool(
     },
     async ({ tags, excludeTags, refresh }) =>
       runJsonTool(async () => {
-        const source = await loadHistory(readClient, refresh, now());
+        const source = await loadHistory(readClient, { force: refresh, now: now() });
         const selection = selectRandomMemo(source.items, { tags, excludeTags }, rng);
         return {
           ok: true,

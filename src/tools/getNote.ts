@@ -2,14 +2,22 @@ import { loadHistory } from "./history.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { FlomoReadClient } from "../types/flomo.js";
-import { allSyncedNotesScope, readOnlyToolAnnotations, recentNotesScope, runJsonTool, scopeSchema, toPublicMemo } from "./common.js";
+import {
+  allSyncedNotesScope,
+  readOnlyToolAnnotations,
+  recentNotesScope,
+  runJsonTool,
+  scopeSchema,
+  toPublicMemo,
+} from "./common.js";
 
 export function registerGetNoteTool(server: McpServer, readClient: FlomoReadClient): void {
   server.registerTool(
     "get_note",
     {
       title: "Get flomo note",
-      description: "Get a single flomo note by slug from recent notes, or from the local all-notes sync cache when requested.",
+      description:
+        "Get a single flomo note by slug from recent notes, or from the local all-notes sync cache when requested.",
       inputSchema: {
         slug: z.string().min(1).describe("The memo slug, as returned in the slug field of other tools."),
         scope: scopeSchema,
@@ -20,8 +28,14 @@ export function registerGetNoteTool(server: McpServer, readClient: FlomoReadClie
     async ({ slug, scope, includeHtml }) =>
       runJsonTool(async () => {
         if (scope === "all_synced_notes") {
-          const { items, status, refresh } = await loadHistory(readClient);
-          const memo = items.find(item => item.slug === slug) ?? null;
+          const lookup = async () => {
+            const memo = await readClient.getSyncedBySlug(slug);
+            return memo ? [memo] : [];
+          };
+          const { items, status, refresh } = await loadHistory(readClient, {
+            read: readClient.currentItems ? undefined : lookup,
+          });
+          const memo = items.find((item) => item.slug === slug) ?? null;
           return {
             ok: true,
             memo: memo && toPublicMemo(memo, { includeHtml }),

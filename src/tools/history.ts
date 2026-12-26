@@ -1,6 +1,6 @@
 import type { Memo } from "../models/memo.js";
 import type { FlomoReadClient, SyncNotesStatus } from "../types/flomo.js";
-import { toPublicError } from "../utils/errors.js";
+import { FlomoRequestError, toPublicError } from "../utils/errors.js";
 
 const REFRESH_MAX_AGE_MS = 10 * 60_000;
 
@@ -23,7 +23,16 @@ function isCacheStale(status: SyncNotesStatus, now: number): boolean {
   return !status.synced || !Number.isFinite(syncedAt) || now - syncedAt > REFRESH_MAX_AGE_MS;
 }
 
-export async function loadHistory(client: FlomoReadClient, force?: boolean, now = Date.now()): Promise<HistoryView> {
+interface HistoryOptions {
+  force?: boolean;
+  now?: number;
+  read?: () => Promise<Memo[]>;
+}
+
+export async function loadHistory(
+  client: FlomoReadClient,
+  { force, now = Date.now(), read }: HistoryOptions = {},
+): Promise<HistoryView> {
   let refresh: HistoryView["refresh"] = { attempted: false };
   if (force ?? isCacheStale(client.getSyncStatus(), now)) {
     try {
@@ -34,9 +43,20 @@ export async function loadHistory(client: FlomoReadClient, force?: boolean, now 
       refresh = { attempted: true, ok: false, fallback: "session_sync_cache", error: toPublicError(error) };
     }
   }
-  // Capture both from the committed view before yielding to another sync.
-  const status = client.getSyncStatus();
-  const snapshot = client.currentItems?.("all_synced_notes");
-  const items = snapshot ?? (await client.listSynced());
-  return { items, status, refresh };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const status = { ...client.getSyncStatus() };
+    const snapshot = read ? undefined : client.currentItems?.("all_synced_notes");
+    if (snapshot) return { items: snapshot, status, refresh };
+    const items = await (read ? read() : client.listSynced());
+    const after = client.getSyncStatus();
+    if (
+      status.synced === after.synced &&
+      status.syncedAt === after.syncedAt &&
+      status.totalCached === after.totalCached &&
+      status.complete === after.complete
+    ) {
+      return { items, status, refresh };
+    }
+  }
+  throw new FlomoRequestError("REMOTE_CHANGED", "读取期间同步快照连续变化，请重新查询。");
 }

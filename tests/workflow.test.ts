@@ -300,7 +300,7 @@ it("invalidates a legacy library client's cursor when rows change at the same sy
   });
 });
 
-it("keeps random selection tied to the status captured before an overlapping commit", async () => {
+it("retries random selection when a complete snapshot replaces a partial view during a read", async () => {
   const config = loadEnv({});
   const shared = createFlomoClients(config);
   const first = "2026-01-01T00:00:00Z";
@@ -309,7 +309,16 @@ it("keeps random selection tied to the status captured before an overlapping com
     currentItems: () => undefined,
     getSyncStatus: () => status,
     async listSynced() {
-      const items = [{ slug: "partial", content: "fixture", url: "", tags: [], createdAt: first, updatedAt: first }];
+      const items = [
+        {
+          slug: status.complete ? "fresh" : "partial",
+          content: "fixture",
+          url: "",
+          tags: [],
+          createdAt: first,
+          updatedAt: first,
+        },
+      ];
       await Promise.resolve();
       status = { ...status, complete: true, syncedAt: "2026-01-02T00:00:00Z" };
       return items;
@@ -321,8 +330,8 @@ it("keeps random selection tied to the status captured before an overlapping com
   await createFlomoMcpServer(config, { ...shared, readClient }).connect(a);
   await client.connect(b);
   expect(await call(client, "random_note", { refresh: false })).toMatchObject({
-    memo: { slug: "partial" },
-    scope: { complete: false, syncedAt: first },
+    memo: { slug: "fresh" },
+    scope: { complete: true, syncedAt: "2026-01-02T00:00:00Z" },
   });
 });
 
@@ -366,3 +375,45 @@ it("reports missing local credentials as not applied without contacting flomo", 
   });
   expect(upstream).not.toHaveBeenCalled();
 });
+
+it("rechecks coverage if a legacy client switches to a partial snapshot during storage I/O", async () => {
+  const config = loadEnv({});
+  const shared = createFlomoClients(config);
+  let complete = true;
+  const readClient = Object.assign(shared.readClient, {
+    currentItems: () => undefined,
+    getSyncStatus: () => ({ synced: true, complete, totalCached: complete ? 2 : 1 }),
+    async listSynced() {
+      await Promise.resolve();
+      complete = false;
+      return [{ slug: "partial", content: "fixture", url: "", tags: [], createdAt: "", updatedAt: "" }];
+    },
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "io", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(config, { ...shared, readClient }).connect(a);
+  await client.connect(b);
+  expect(await call(client, "random_note", { refresh: false })).toMatchObject({
+    memo: { slug: "partial" },
+    scope: { complete: false },
+  });
+});
+
+it.each(["https://example.org/memo", "https://", "https://user@flomoapp.com/memo"])(
+  "reports a locally rejected write URL as not applied",
+  async (endpoint) => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "endpoint", version: "1" });
+    clients.push(client);
+    const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer synthetic", FLOMO_WRITE_ENDPOINT: endpoint });
+    await createFlomoMcpServer(config).connect(a);
+    await client.connect(b);
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
+    expect(await call(client, "create_note", { content: "sample" })).toMatchObject({
+      error: { code: "BAD_REQUEST", outcome: "not_applied", retryable: false },
+    });
+    expect(upstream).not.toHaveBeenCalled();
+  },
+);

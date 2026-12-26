@@ -1,6 +1,6 @@
 import type { EnvConfig } from "../config/env.js";
 import { requireAuthorization } from "../utils/auth.js";
-import { FlomoAuthError, FlomoParseError, FlomoRequestError } from "../utils/errors.js";
+import { FlomoAuthError, FlomoParseError, FlomoRequestError, WriteNotAppliedError } from "../utils/errors.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BAD_REQUEST_MESSAGE = "flomo 请求体不符合当前接口要求。";
@@ -92,10 +92,11 @@ export class FlomoHttpClient {
 
   private toUrl(endpoint: string): string {
     if (/^https?:\/\//i.test(endpoint)) {
+      if (!URL.canParse(endpoint)) throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 地址无效。");
       const url = new URL(endpoint);
       const baseUrl = new URL(this.config.baseUrl);
-      if (url.origin !== baseUrl.origin) {
-        throw new FlomoRequestError("BAD_REQUEST", "FLOMO endpoint 必须是相对路径或与 FLOMO_BASE_URL 同源。");
+      if (url.username || url.password || url.origin !== baseUrl.origin) {
+        throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 必须是相对路径或与 FLOMO_BASE_URL 同源。");
       }
 
       return url.toString();
