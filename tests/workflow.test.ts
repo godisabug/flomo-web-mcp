@@ -147,7 +147,7 @@ it("keeps recent reads fast and refreshes stale history with an explicit fallbac
   try {
     expect(await call(client, "list_tags", historyScope)).toMatchObject({
       memoCount: 1,
-      refresh: { ok: false, fallback: "session_sync_cache", error: { code: "AUTH_EXPIRED" } },
+      refresh: { ok: false, fallback: "session_sync_cache", error: { code: "AUTH_EXPIRED", retryable: false } },
     });
     upstream.mockResolvedValueOnce(new Response("", { status: 401 }));
     expect(await call(await instance(true).connect(), "search_notes", args)).toMatchObject({
@@ -831,7 +831,7 @@ it("accepts GMT wall times and ISO midnight query bounds", async () => {
   });
 });
 
-it("does not issue a history cursor when its snapshot was replaced during the first read", async () => {
+it.each([1, 2])("rejects a replaced first history snapshot with limit %i", async (limit) => {
   const app = instance(true);
   const client = await app.connect();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"))));
@@ -843,7 +843,7 @@ it("does not issue a history cursor when its snapshot was replaced during the fi
     });
     return batch;
   };
-  expect(await call(client, "list_notes", { ...historyScope, limit: 1 })).toMatchObject({
+  expect(await call(client, "list_notes", { ...historyScope, limit })).toMatchObject({
     error: { code: "REMOTE_CHANGED" },
   });
 });
@@ -912,4 +912,39 @@ it("expires recent metadata cursors before detail reads would refresh the cache"
   } finally {
     now.mockRestore();
   }
+});
+
+it("rejects a mutated resume position after page two with stable snapshot identity", async () => {
+  const app = instance(true);
+  const client = await app.connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"), row("c"))));
+  await call(client, "sync_notes");
+  const status = {
+    ...app.readClient.getSyncStatus(),
+    complete: false,
+    nextCursor: { latestSlug: "a", latestUpdatedAt: 1 },
+  };
+  app.readClient.getSyncStatus = () => status;
+  const args = { ...historyScope, limit: 1 };
+  const first = await call(client, "list_notes", args);
+  const second = await call(client, "list_notes", { ...args, cursor: first.page.nextCursor });
+  status.nextCursor.latestSlug = "z";
+  expect(await call(client, "list_notes", { ...args, cursor: second.page.nextCursor })).toMatchObject({
+    error: { code: "CURSOR_EXPIRED" },
+  });
+});
+
+it("marks rate-limited history refreshes retryable on cache fallback", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(page(row("a")))
+      .mockResolvedValueOnce(new Response("", { status: 429 })),
+  );
+  await call(client, "sync_notes");
+  expect(await call(client, "random_note", { refresh: true })).toMatchObject({
+    refresh: { error: { code: "RATE_LIMITED", retryable: true } },
+  });
 });

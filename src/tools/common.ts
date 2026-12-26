@@ -1,7 +1,7 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Memo } from "../models/memo.js";
-import { MissingAuthorizationError, toPublicError, WriteNotAppliedError } from "../utils/errors.js";
+import { MissingAuthorizationError, toReadError, WriteNotAppliedError } from "../utils/errors.js";
 
 export type ToolResponse = CallToolResult;
 
@@ -79,13 +79,13 @@ export async function runJsonTool(
   try {
     return jsonToolResponse(await action());
   } catch (error) {
-    const detail = toPublicError(error);
+    const detail = toReadError(error);
     return jsonToolResponse(
       {
         ok: false,
         error: {
           ...detail,
-          retryable: operation === "read" && ["RATE_LIMITED", "REQUEST_TIMEOUT"].includes(detail.code),
+          retryable: operation === "read" && detail.retryable,
           ...(operation === "create"
             ? {
                 outcome:

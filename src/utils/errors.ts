@@ -58,3 +58,8 @@ export function toPublicError(error: unknown): { code: FlomoErrorCode | "UNKNOWN
     message: "未知错误。",
   };
 }
+
+export function toReadError(error: unknown) {
+  const detail = toPublicError(error);
+  return { ...detail, retryable: detail.code === "RATE_LIMITED" || detail.code === "REQUEST_TIMEOUT" };
+}

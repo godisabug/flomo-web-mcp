@@ -141,13 +141,6 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   }
 
   function continueAt(offset: number) {
-    if (
-      (identity && client.currentItems?.(scope) !== items) ||
-      (scope === "all_synced_notes" && !sameHistory(status, client.getSyncStatus()))
-    ) {
-      if (prior) expired();
-      throw new FlomoRequestError("REMOTE_CHANGED", "分页前笔记快照已变化，请重新查询。");
-    }
     const token = randomUUID();
     if (pages.size >= 256) pages.delete(pages.keys().next().value!);
     pages.set(token, {
@@ -157,11 +150,11 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       generation,
       revision: prior?.revision ?? fingerprint(items),
       refresh,
-      status,
+      status: prior?.status ?? status,
     });
     return token;
   }
-  return { items, offset, refresh, status, continueAt, prior, generation };
+  return { items, offset, refresh, status, continueAt, prior, generation, identity };
 }
 
 function select(items: readonly Memo[], conditions: Conditions) {
@@ -219,24 +212,22 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   }
   const conditions = normalize(args);
   const { scope, limit } = conditions;
-  const { items, offset, refresh, status, continueAt, prior, generation } = await readPageSource(
+  const { items, offset, refresh, status, continueAt, prior, generation, identity } = await readPageSource(
     client,
     conditions,
     args.cursor,
   );
   // Check the version after the final await. Selection and slicing must run in this same turn.
-  if (scope === "recent_notes" && client.recentGeneration !== generation) {
+  if (
+    client.supportsSnapshotQueries?.(scope) !== true ||
+    (scope === "recent_notes" && client.recentGeneration !== generation) ||
+    (identity && client.currentItems?.(scope) !== items) ||
+    (scope === "all_synced_notes" && !sameHistory(prior?.status ?? status, client.getSyncStatus()))
+  ) {
     if (prior) expired();
-    throw new FlomoRequestError("REMOTE_CHANGED", "读取期间近期笔记已变化，请重新查询。");
+    throw new FlomoRequestError("REMOTE_CHANGED", "读取期间笔记快照已变化，请重新查询。");
   }
-  if (prior) {
-    if (client.supportsSnapshotQueries?.(scope) !== true) expired();
-    if (prior.identity && client.currentItems?.(scope) !== items) expired();
-    if (scope === "all_synced_notes") {
-      if (!sameHistory(prior.status, client.getSyncStatus())) expired();
-    }
-    if (fingerprint(items) !== prior.revision) expired();
-  }
+  if (prior && fingerprint(items) !== prior.revision) expired();
   const { matches, excludedInvalidTime } = select(items, conditions);
   const end = offset + limit;
   const hasMore = matches.length > end;

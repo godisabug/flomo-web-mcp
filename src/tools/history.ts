@@ -1,6 +1,6 @@
 import type { Memo } from "../models/memo.js";
 import type { FlomoReadClient, SyncNotesStatus } from "../types/flomo.js";
-import { FlomoRequestError, toPublicError } from "../utils/errors.js";
+import { FlomoRequestError, toReadError } from "../utils/errors.js";
 
 const REFRESH_MAX_AGE_MS = 10 * 60_000;
 
@@ -14,7 +14,7 @@ interface HistoryView {
         attempted: true;
         ok: false;
         fallback: "session_sync_cache";
-        error: ReturnType<typeof toPublicError>;
+        error: ReturnType<typeof toReadError>;
       };
   status: SyncNotesStatus;
 }
@@ -54,7 +54,7 @@ export async function loadHistory(
       refresh = { attempted: true, ok: true, fallback: null };
     } catch (error) {
       if (!client.getSyncStatus().synced) throw error;
-      refresh = { attempted: true, ok: false, fallback: "session_sync_cache", error: toPublicError(error) };
+      refresh = { attempted: true, ok: false, fallback: "session_sync_cache", error: toReadError(error) };
     }
   }
   for (let attempt = 0; attempt < 2; attempt++) {
