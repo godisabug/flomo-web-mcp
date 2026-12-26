@@ -11,6 +11,7 @@ import { loadHistory } from "./history.js";
 
 const timestamp = z.iso.datetime({offset:true}).optional();
 export const queryFields = {
+  projection: z.enum(["metadata","full"]).optional().describe("Return only slug, tags, URL and dates, or full notes (default)."),
   createdFrom: timestamp.describe("Inclusive creation time, ISO 8601 with offset."),
   createdTo: timestamp.describe("Exclusive creation time, ISO 8601 with offset."),
   updatedFrom: timestamp.describe("Inclusive update time, ISO 8601 with offset."),
@@ -58,7 +59,7 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   const { sortBy = "createdAt", order = "desc" } = args;
   const created = range(args.createdFrom, args.createdTo);
   const updated = range(args.updatedFrom, args.updatedTo);
-  const key = JSON.stringify([scope, limit, query, filters, tagMode, created, updated, sortBy, order]);
+  const key = JSON.stringify([scope, limit, query, filters, tagMode, created, updated, sortBy, order, args.projection ?? "full"]);
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
   let offset = 0;
@@ -110,10 +111,13 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
     if (pages.size >= 256) pages.delete(pages.keys().next().value!);
     pages.set(nextCursor, { key, offset:end, items: client.currentItems ? new WeakRef(items) : items, refresh, syncedAt:status.syncedAt });
   }
+  const selected = matches.slice(offset, end);
   return {
     ok: true,
     excludedInvalidTime,
-    items: toPublicMemos(matches.slice(offset, end)),
+    items: args.projection === "metadata"
+      ? selected.map(({ slug, tags, url, createdAt, updatedAt }) => ({ slug, tags, url, createdAt, updatedAt }))
+      : toPublicMemos(selected),
     refresh,
     scope: scope === "all_synced_notes" ? allSyncedNotesScope(status.complete, status.syncedAt) : recentNotesScope(),
     page: { hasMore, nextCursor },

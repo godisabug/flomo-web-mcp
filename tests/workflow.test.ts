@@ -174,3 +174,17 @@ it("uses zoned half-open ranges and counts unparseable matches before paging",as
   expect((await call(client,"list_notes",{...args,createdTo:args.createdFrom})).error.code).toBe("BAD_REQUEST");
   expect((await client.callTool({name:"list_notes",arguments:{createdFrom:"2024-01-01T00:00:00"}})).isError).toBe(true);
 });
+
+it("returns only source metadata until a caller selects a memo",async () => {
+  const client = await instance(true).connect();
+  const upstream = vi.fn().mockResolvedValue(page(row("source")));
+  vi.stubGlobal("fetch",upstream);
+  for (const name of ["list_notes","search_notes"]) {
+    const args = name === "list_notes" ? {} : {query:"sample"};
+    const {items} = await call(client,name,{...args,projection:"metadata"});
+    expect(items).toEqual([{slug:"source",tags:[],url:"https://v.flomoapp.com/mine/?memo_id=source",
+      createdAt:"2024-03-09T16:00:00.000Z",updatedAt:"2024-03-09T16:01:40.000Z"}]);
+  }
+  expect((await call(client,"get_note",{slug:"source"})).memo.content).toBe("sample");
+  expect(upstream).toHaveBeenCalledOnce();
+});
