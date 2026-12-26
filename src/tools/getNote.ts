@@ -1,3 +1,4 @@
+import { loadHistory } from "./history.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { FlomoReadClient } from "../types/flomo.js";
@@ -19,11 +20,12 @@ export function registerGetNoteTool(server: McpServer, readClient: FlomoReadClie
     async ({ slug, scope, includeHtml }) =>
       runJsonTool(async () => {
         if (scope === "all_synced_notes") {
-          const status = readClient.getSyncStatus();
-          const memo = await readClient.getSyncedBySlug(slug);
+          const { items, status, refresh } = await loadHistory(readClient);
+          const memo = items.find(item => item.slug === slug) ?? null;
           return {
             ok: true,
             memo: memo && toPublicMemo(memo, { includeHtml }),
+            refresh,
             scope: allSyncedNotesScope(status.complete, status.syncedAt),
           };
         }

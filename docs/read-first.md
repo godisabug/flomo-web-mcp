@@ -7,3 +7,7 @@ Ask the user which exact text to save. A review, search or summary never authori
 get_sync_status 只读本地，syncing 表示有同步任务，其他字段描述最近提交。scope.complete 表示数据源覆盖，scope.syncedAt 为快照时间。page.hasMore 只表示当前条件还有匹配项。近期范围始终有限。
 
 get_sync_status is local. syncing reports work in progress while the other fields describe the last commit. scope.complete indicates source coverage and scope.syncedAt dates the snapshot. page.hasMore applies only to matching results. Recent coverage is always limited.
+
+历史查询指定 scope 为 all_synced_notes。首次或超过十分钟时有界同步，部分结果用 sync_notes 继续。refresh.fallback 表示正在使用旧快照，无快照则报错。AUTH_EXPIRED 时更新 Web 凭据。
+
+Set scope to all_synced_notes for history. Missing or older-than-ten-minute snapshots trigger a bounded sync. Resume partial coverage with sync_notes. A refresh.fallback marks stale results. Without a snapshot the call fails. Update Web credentials on AUTH_EXPIRED.

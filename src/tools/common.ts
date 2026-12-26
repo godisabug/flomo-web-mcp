@@ -22,7 +22,7 @@ export const scopeSchema = z
   .enum(["recent_notes", "all_synced_notes"])
   .optional()
   .describe(
-    'Where to look. "recent_notes" (default) uses the recent batch from flomo Web; "all_synced_notes" uses the session cache built by sync_notes.',
+    'Where to look. "recent_notes" (default) uses the recent batch from flomo Web; "all_synced_notes" refreshes missing or stale history on demand.',
   );
 
 /** Drops the raw rich-text html unless requested; content already keeps the memo's line structure. */

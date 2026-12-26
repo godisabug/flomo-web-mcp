@@ -99,3 +99,23 @@ it("reports local sync status and separates source coverage from query remainder
   expect(await call(client,"search_notes",args)).toMatchObject({scope:{complete:true,syncedAt:status.syncedAt},page:{hasMore:true}});
   expect(upstream).toHaveBeenCalledTimes(2);
 });
+
+it("keeps recent reads fast and refreshes stale history with an explicit fallback",async () => {
+  const client = await instance(true).connect();
+  const upstream = vi.fn().mockResolvedValueOnce(page(row("today"))).mockResolvedValueOnce(page(row("old")))
+    .mockResolvedValue(new Response("",{status:401}));
+  vi.stubGlobal("fetch",upstream);
+  await call(client,"list_notes");
+  expect(upstream).toHaveBeenCalledOnce();
+  expect(String(upstream.mock.calls[0][0])).toContain("latest_updated_desc");
+  const args = {...historyScope,query:"sample"};
+  expect(await call(client,"search_notes",args)).toMatchObject({items:[{slug:"old"}],refresh:{ok:true}});
+  expect(await call(client,"get_note",{...historyScope,slug:"old"})).toMatchObject({memo:{slug:"old"}});
+  expect(upstream).toHaveBeenCalledTimes(2);
+  const now = vi.spyOn(Date,"now").mockReturnValue(Date.now()+601000);
+  try {
+    expect(await call(client,"list_tags",historyScope)).toMatchObject({memoCount:1,refresh:{ok:false,fallback:"session_sync_cache",error:{code:"AUTH_EXPIRED"}}});
+    upstream.mockResolvedValueOnce(new Response("",{status:401}));
+    expect(await call(await instance(true).connect(),"search_notes",args)).toMatchObject({ok:false,error:{code:"AUTH_EXPIRED"}});
+  } finally { now.mockRestore(); }
+});
