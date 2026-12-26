@@ -6,7 +6,22 @@ const ZONELESS_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2
  * given IANA timezone, so the result never depends on the host timezone.
  */
 export function parseDateTimeInTimeZone(value: string, timezone: string): number {
-  const match = ZONELESS_DATE_TIME_PATTERN.exec(value.trim());
+  // Date.UTC and Date.parse silently roll invalid calendar fields into the next month.
+  const text = value.trim();
+  const fields = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(text);
+  if (fields) {
+    const [, date, hour = "0", minute = "0", second = "0"] = fields;
+    const parsed = new Date(date + "T00:00:00Z");
+    if (
+      !Number.isFinite(parsed.getTime()) ||
+      parsed.toISOString().slice(0, 10) !== date ||
+      Number(hour) > 23 ||
+      Number(minute) > 59 ||
+      Number(second) > 59
+    )
+      return Number.NaN;
+  }
+  const match = ZONELESS_DATE_TIME_PATTERN.exec(text);
   if (!match) {
     return Date.parse(value);
   }

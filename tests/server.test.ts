@@ -291,6 +291,8 @@ describe("createFlomoMcpServer", () => {
       },
     } satisfies FlomoReadClient;
 
+    // This host offers snapshot pagination only for recent notes.
+    Object.assign(readClient, { currentItems: (scope: string) => scope === "recent_notes" ? [] : undefined });
     registerSyncNotesTool(server, readClient);
     registerSearchNotesTool(server, readClient);
 

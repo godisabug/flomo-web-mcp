@@ -167,7 +167,10 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   const originalRequest = Object.entries(args).every(
     ([key, value]) => value === undefined || ["scope", "query", "limit"].includes(key),
   );
-  if (!client.currentItems && originalRequest) {
+  const requestedScope = args.scope ?? "recent_notes";
+  const snapshots =
+    client.supportsSnapshotQueries?.(requestedScope) ?? client.currentItems?.(requestedScope) !== undefined;
+  if (!snapshots && originalRequest) {
     const { query, limit, scope } = args;
     if (scope !== "all_synced_notes") {
       const items = query === undefined ? await client.list(limit) : await client.search(query, limit);

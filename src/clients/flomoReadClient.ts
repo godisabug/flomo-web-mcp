@@ -92,6 +92,10 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     return this.requireSyncedItems().find((item) => item.slug === slug) ?? null;
   }
 
+  supportsSnapshotQueries(_scope: NotesScopeSource): boolean {
+    return true;
+  }
+
   currentItems(scope: NotesScopeSource): readonly Memo[] | undefined {
     return scope === "recent_notes" ? this.cache?.items : this.syncCache.snapshot()?.items;
   }

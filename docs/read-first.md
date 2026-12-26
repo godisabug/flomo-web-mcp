@@ -37,3 +37,7 @@ The SDK integration test runs stdio and authenticated loopback HTTP against one 
 旧版库宿主未提供 currentItems 时，原有列表、搜索和原文请求继续使用宿主的查询方法。旧接口只能返回截断后的列表或搜索结果，因此这些调用保留原响应格式。要启用快照分页，请实现 currentItems，为每次新提交或创建回填提供新的数组引用。
 
 Library hosts without currentItems retain their own list, search and lookup behavior for existing requests. Their capped list and search methods cannot signal remaining matches, so these calls retain the original response shape. Implement currentItems to opt into snapshot pagination and replace the array on every commit and creation.
+
+宿主可按范围实现 supportsSnapshotQueries(scope)，在首次加载前声明可用的快照查询。未声明时，旧请求只在对应范围实际有 currentItems 数组时使用快照。时间筛选会排除不存在的日历日期。
+
+Hosts may implement supportsSnapshotQueries(scope) to opt in before the first load. Otherwise existing requests use snapshot queries only when currentItems returns an array for that scope. Time filters exclude impossible calendar dates.

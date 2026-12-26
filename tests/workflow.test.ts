@@ -400,13 +400,17 @@ it("rechecks coverage if a legacy client switches to a partial snapshot during s
   });
 });
 
-it.each(["https://example.org/memo", "https://", "https://user@flomoapp.com/memo"])(
+it.each(["https://example.org/memo", "https://", "https://user@flomoapp.com/memo", undefined])(
   "reports a locally rejected write URL as not applied",
   async (endpoint) => {
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "endpoint", version: "1" });
     clients.push(client);
-    const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer synthetic", FLOMO_WRITE_ENDPOINT: endpoint });
+    const config = loadEnv({
+      FLOMO_AUTHORIZATION: "Bearer synthetic",
+      FLOMO_WRITE_ENDPOINT: endpoint,
+      FLOMO_BASE_URL: endpoint ? undefined : "https://user@flomoapp.com",
+    });
     await createFlomoMcpServer(config).connect(a);
     await client.connect(b);
     const upstream = vi.fn();
@@ -526,4 +530,23 @@ it("does not substitute createdAt when a malformed update time falls in a filter
   expect(
     await call(client, "list_notes", { updatedFrom: "2024-03-09T00:00:00Z", updatedTo: "2024-03-10T00:00:00Z" }),
   ).toMatchObject({ items: [], excludedInvalidTime: 1 });
+});
+
+it("excludes impossible calendar dates instead of rolling them into the next month", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        page(
+          { ...row("invalid"), updated_at: "2024-02-30 12:00:00" },
+          { ...row("offset"), updated_at: "2024-02-30T12:00:00Z" },
+          { ...row("leap"), updated_at: "2024-02-29T12:00:00Z" },
+        ),
+      ),
+  );
+  expect(
+    await call(client, "list_notes", { updatedFrom: "2024-02-29T00:00:00Z", updatedTo: "2024-03-02T00:00:00Z" }),
+  ).toMatchObject({ items: [{ slug: "leap" }], excludedInvalidTime: 2 });
 });

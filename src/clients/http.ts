@@ -99,19 +99,17 @@ export class FlomoHttpClient {
   }
 
   private toUrl(endpoint: string): string {
-    if (/^https?:\/\//i.test(endpoint)) {
-      if (!URL.canParse(endpoint)) throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 地址无效。");
-      const url = new URL(endpoint);
-      const baseUrl = new URL(this.config.baseUrl);
-      if (url.username || url.password || url.origin !== baseUrl.origin) {
-        throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 必须是相对路径或与 FLOMO_BASE_URL 同源。");
-      }
-
-      return url.toString();
+    const base = this.config.baseUrl;
+    const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    const target = /^https?:\/\//i.test(endpoint) ? endpoint : base + path;
+    if (!URL.canParse(base) || !URL.canParse(target)) {
+      throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 地址无效。");
     }
-
-    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-    return `${this.config.baseUrl}${normalizedEndpoint}`;
+    const url = new URL(target);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.origin !== new URL(base).origin) {
+      throw new WriteNotAppliedError("BAD_REQUEST", "FLOMO endpoint 必须是相对路径或与 FLOMO_BASE_URL 同源。");
+    }
+    return url.href;
   }
 
   private get webBaseUrl(): string {

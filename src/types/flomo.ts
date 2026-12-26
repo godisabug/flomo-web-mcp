@@ -41,6 +41,8 @@ export interface SyncNotesStatus {
 }
 
 export interface FlomoReadClient {
+  /** Opt into snapshot queries for a scope even before the first batch has loaded. */
+  supportsSnapshotQueries?(scope: NotesScopeSource): boolean;
   /** Same array identity until this snapshot is replaced, including on local creation. */
   currentItems?(scope: NotesScopeSource): readonly Memo[] | undefined;
   list(limit?: number): Promise<Memo[]>;
