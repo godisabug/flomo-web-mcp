@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -749,3 +752,71 @@ it("isolates ChatGPT registration, code exchange, refresh and revocation from Cl
   expect((await callMcp(access_token)).status).toBe(401);
   expect((await callMcp(other.access_token)).status).toBe(200);
 });
+
+it("reviews three years identically over stdio and authenticated HTTP with zero writes", async () => {
+  const slugs = ["2022","2023","2024"].flatMap(year =>
+    Array.from({length:42},(_,i)=>year+"-"+String(i+10)));
+  const rows = slugs.map((slug,i)=>({
+    slug,content:"<p>decision #work/team</p>",created_at:slug.slice(0,4)+"-01-01T00:00:00+08:00",
+    updated_at:1710000000+i,
+  }));
+  rows.push({...rows[0],slug:"skip",content:"decision #work/team #private/a"},
+    {...rows[0],slug:"outside",created_at:"2025-01-01T00:00:00+08:00"});
+  let writes = 0;
+  const upstream = createServer((req,res) => {
+    if (req.method !== "GET") writes++;
+    const params = new URL(req.url!, "http://localhost").searchParams;
+    const offset = rows.findIndex(r=>r.slug===params.get("latest_slug"))+1;
+    res.end(JSON.stringify({data:rows.slice(offset,offset+Number(params.get("limit") ?? 200))}));
+  });
+  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+  const origin = "http://127.0.0.1:"+(upstream.address() as AddressInfo).port;
+  const dir = mkdtempSync(join(tmpdir(),"review-"));
+  const local = new Client({name:"local",version:"1"});
+  try {
+    await local.connect(new StdioClientTransport({command:process.execPath,cwd:dir,
+      args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../src/index.ts",import.meta.url))],
+      env:{FLOMO_BASE_URL:origin,FLOMO_READ_ONLY:"true",FLOMO_AUTHORIZATION:"Bearer synthetic",LOG_LEVEL:"error"}}));
+    await new Promise(resolve=>server.close(resolve));
+    await start({}, {...flomo,baseUrl:origin,authorization:"Bearer synthetic",readOnly:true});
+    const remote = await remoteClient((await signIn()).access_token);
+    try {
+      for (const client of [local, remote]) {
+        const call = async (name:string,args:Record<string,unknown>)=>{
+          const result = await client.callTool({name,arguments:args});
+          expect(result.isError).toBeFalsy();
+          return JSON.parse((result.content as {text:string}[])[0].text);
+        };
+        expect((await client.listTools()).tools.map(t=>t.name)).not.toContain("create_note");
+        const scope = "all_synced_notes";
+        expect(await call("sync_notes",{pageSize:60,maxPages:1})).toMatchObject({complete:false});
+        expect(await call("sync_notes",{})).toMatchObject({complete:true});
+        for (const name of ["list_notes","search_notes"]) {
+          const seen: string[] = [];
+          let cursor: string | undefined;
+          do {
+            const result = await call(name,{scope,projection:"metadata",tags:["work"],excludeTags:["private"],
+              createdFrom:"2021-12-31T16:00:00Z",createdTo:"2024-12-31T16:00:00Z",order:"asc",limit:37,
+              ...(name==="search_notes"?{query:"decision"}:{}),cursor});
+            expect(result.scope.complete).toBe(true);
+            for (const item of result.items) {
+              expect(Object.keys(item).sort()).toEqual(["createdAt","slug","tags","updatedAt","url"]);
+              expect(item.url).toBe("https://v.flomoapp.com/mine/?memo_id="+item.slug);
+              seen.push(item.slug);
+            }
+            expect(seen.length).toBeLessThanOrEqual(slugs.length);
+            cursor = result.page.nextCursor;
+          } while (cursor);
+          expect(seen).toEqual(slugs);
+        }
+        expect((await call("get_note",{scope,slug:"2022-10"})).memo).toMatchObject({
+          content:"decision #work/team",createdAt:"2021-12-31T16:00:00.000Z"});
+      }
+      expect(writes).toBe(0);
+    } finally { await remote.close(); }
+  } finally {
+    await local.close();
+    upstream.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
+},15000);

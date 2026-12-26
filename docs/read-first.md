@@ -27,3 +27,9 @@ Supply ISO 8601 timestamps with Z or an offset. From is inclusive and To exclusi
 列表和搜索传 projection 为 metadata 时只返回 slug、标签、链接和创建及更新时间。用同一 scope 和 slug 调用 get_note 核对原文。full 为默认值。投影不会限制其他调用的权限。
 
 Use projection metadata on list and search for slug, tags, URL and dates only. Pass the same scope and selected slug to get_note for the source. full remains the default. Projection does not restrict other requests.
+
+## 跨年回顾 / Three-year review
+
+在 stdio 和远程 OAuth 两端，以同一组合成笔记验收。先有界同步 60 条，显式续读到末尾。按东八区 2022 至 2024 三个自然年查询 work 子标签，排除 private。按创建时间升序每页 37 条，分别用列表和关键词搜索收集 126 个有序标识，再按需核对原文。
+
+The SDK integration test runs stdio and authenticated loopback HTTP against one synthetic upstream. Both list and keyword search must return the same 126 ordered IDs across four metadata pages with exact URLs, one selected source check and zero upstream writes. This does not certify a hosted App.
