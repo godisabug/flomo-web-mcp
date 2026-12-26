@@ -51,26 +51,29 @@
 
 | 工具 | 说明 |
 | --- | --- |
-| `list_notes` | 列出最近 memo，按创建时间倒序。 |
+| `get_sync_status` | 本地查看同步进度、上次提交时间与覆盖范围，不读取正文。 |
+| `list_notes` | 列出近期或历史笔记，默认按创建时间倒序。 |
 | `search_notes` | 按关键词搜索最近 memo；传入 `scope: "all_synced_notes"` 时搜索已同步缓存。 |
 | `get_note` | 按 `slug` 获取单条 memo；支持 `scope`，传入 `includeHtml: true` 时额外返回原始富文本 HTML。 |
 | `list_tags` | 列出 tag 及使用次数，按次数降序；支持 `scope`。 |
 | `sync_notes` | 同步 memo 到本地内存缓存，只返回同步统计；已有缓存时只拉取上次同步后的变更，`full: true` 强制全量重建。 |
 | `random_note` | 从全量同步缓存中随机返回一条；缓存不存在或超过 10 分钟时先刷新。支持 `tags`、`excludeTags` 和 `refresh`，刷新失败时回退当前会话缓存。 |
-| `create_note` | 新建 memo，可附带 `tags`。 |
+| `create_note` | 仅在允许写入时可见。新建 memo，可附带 `tags`。 |
 | `ping` | 检查 server 是否可用。 |
 
 工具返回紧凑 JSON。为节省上下文，memo 默认只返回保留了换行和列表结构的 `content`，不含原始 `html`。
 
 ### 最近 memo 与全量同步
 
-默认情况下，`list_notes`、`search_notes`、`get_note` 和 `list_tags` 只查看 flomo Web 返回的最近一批 memo。需要覆盖全部 memo 时，先调用 `sync_notes` 建立缓存，再在这些工具中传入：
+列表、搜索、按 slug 读取和标签统计默认只看近期。查询历史时传入以下参数，首次或过期时自动同步。
 
 ```json
 {
   "scope": "all_synced_notes"
 }
 ```
+
+用 `scope.complete` 判断覆盖范围，未读完时调用 `sync_notes`。列表和搜索支持 `projection: "metadata"`，再按需调用 `get_note`。有余页时保持条件不变，将 `page.nextCursor` 作为 `cursor` 传入。详见[读取、筛选和写入风险](docs/read-first.md)与[部署和实测范围](docs/operations.md)。
 
 首次同步会拉取全部 memo；之后再调用 `sync_notes`（包括 `random_note` 的自动刷新）只拉取上次同步之后新增、修改或删除的 memo，并合并进缓存。返回值中的 `mode` 为 `full` 或 `incremental`，`synced` 是本次新增或更新的数量，`removed` 是本次移除的已删除 memo 数量，`totalCached` 是缓存总数。
 

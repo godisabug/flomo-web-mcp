@@ -75,14 +75,14 @@ interface TokenPayload {
 }
 
 /**
- * A single-user OAuth server for Claude.
+ * A single-user OAuth server for registered connectors.
  *
  * Two kinds of client:
  * - The pre-registered confidential client (OAUTH_CLIENT_ID + OAUTH_CLIENT_SECRET), for dialogs
  *   that let you enter them. Its authorization step approves at once: a code is useless without
  *   the client secret (checked at the token endpoint) and the PKCE verifier.
- * - Clients that Claude registers itself (RFC 7591), only when OAUTH_APPROVAL_PASSWORD is set.
- *   They are public clients limited to Claude's callback URL. Anyone can register one, so the
+ * - Dynamically registered clients (RFC 7591), only when OAUTH_APPROVAL_PASSWORD is set.
+ *   They are public clients bound to one enabled callback. Anyone can register one, so the
  *   authorization step asks for the approval password; without it no code is issued.
  *
  * Client IDs of registered clients and all tokens are signed with a key derived from the client
@@ -136,7 +136,7 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   }
 
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
-    if (client.client_id !== this.clientId && !this.approve(res)) {
+    if (client.client_id !== this.clientId && !this.approve(res, params.redirectUri)) {
       return;
     }
     this.checkResource(params.resource);
@@ -236,10 +236,14 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     }
   }
 
+  private enabledCallback(callback: unknown): callback is string {
+    return callback === CLAUDE_REDIRECT_URI || (this.chatGPT && callback === CHATGPT_CALLBACK);
+  }
+
   private registerClient(metadata: Omit<OAuthClientInformationFull, "client_id" | "client_id_issued_at">): OAuthClientInformationFull {
     const [callback] = metadata.redirect_uris.map(String);
     if (metadata.redirect_uris.length !== 1 ||
-        !(callback === CLAUDE_REDIRECT_URI || (this.chatGPT && callback === CHATGPT_CALLBACK))) {
+        !this.enabledCallback(callback)) {
       throw new InvalidClientMetadataError("Expected exactly one enabled callback.");
     }
     const issuedAt = Math.floor(this.now() / 1000);
@@ -258,7 +262,7 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     try {
       // Existing registrations predate the callback field and belong to Claude.
       const { iat, callback = CLAUDE_REDIRECT_URI } = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-      if (typeof iat !== "number" || !(callback === CLAUDE_REDIRECT_URI || (this.chatGPT && callback === CHATGPT_CALLBACK))) {
+      if (typeof iat !== "number" || !this.enabledCallback(callback)) {
         return undefined;
       }
       return this.describeRegisteredClient(id, iat, callback);
@@ -284,9 +288,9 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
    * authorization request back; a POST with the right password lets the code be issued.
    * Returns true only when the request is approved; otherwise it has already answered.
    */
-  private approve(res: Response): boolean {
+  private approve(res: Response, redirectUri: string): boolean {
     const req = res.req as Request;
-    const fields = (req.method === "POST" ? req.body : req.query) as Record<string, unknown>;
+    const fields: Record<string, unknown> = { ...(req.method === "POST" ? req.body : req.query), redirect_uri: redirectUri };
     res.set({
       "Cache-Control": "no-store",
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai https://chatgpt.com; frame-ancestors 'none'",

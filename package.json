@@ -37,6 +37,9 @@
     ".env.example",
     "README.md",
     "README.en.md",
+    "docs/read-first.md",
+    "docs/operations.md",
+    "docs/remote.md",
     "LICENSE",
     "CHANGELOG.md"
   ],

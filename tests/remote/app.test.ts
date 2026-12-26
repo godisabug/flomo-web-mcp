@@ -725,12 +725,21 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
-it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async () => {
+it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async ({onTestFinished}) => {
   const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
-  await restartReadOnly({OAUTH_APPROVAL_PASSWORD:APPROVAL_PASSWORD,OAUTH_CHATGPT:"true"});
+  const dir = mkdtempSync(join(tmpdir(),"chat-test-"));
+  onTestFinished(()=>rmSync(dir,{recursive:true,force:true}));
+  const env = {STATE_FILE:join(dir,"state.json"),OAUTH_APPROVAL_PASSWORD:APPROVAL_PASSWORD,OAUTH_CHATGPT:"true"};
+  const original = fetch;
+  vi.stubGlobal("fetch", (url:string | URL,init:RequestInit)=>String(url).startsWith("https://flomoapp.com/")
+    ? Response.json({data:[{slug:"chat-fixture",content:"sample"}]}) : original(url,init));
+  await restartReadOnly(env);
   const claude = await register();
   const chat = await register(callback);
   const {challenge,verifier} = pkce();
+  const implicit = new URL(authorizeUrl({client_id:chat.client_id,code_challenge:challenge}));
+  implicit.searchParams.delete("redirect_uri");
+  expect(await (await fetch(implicit)).text()).toContain("授权 ChatGPT");
   expect((await approve(chat.client_id,challenge,APPROVAL_PASSWORD)).status).toBe(400);
   const response = await approve(chat.client_id,challenge,APPROVAL_PASSWORD,{},callback);
   expect(response.status).toBe(302);
@@ -742,6 +751,12 @@ it("isolates ChatGPT registration, code exchange, refresh and revocation from Cl
   const result = await post("/token",chat.client_id,exchange);
   expect(result.status).toBe(200);
   const {access_token,refresh_token} = await result.json() as {access_token:string;refresh_token:string};
+  await restartReadOnly(env);
+  const connected = await remoteClient(access_token);
+  try {
+    const read = await connected.callTool({name:"list_notes",arguments:{}});
+    expect(JSON.stringify(read.content)).toContain("chat-fixture");
+  } finally { await connected.close(); }
   const renew = {grant_type:"refresh_token",refresh_token};
   expect((await post("/token",claude.client_id,renew)).status).toBe(400);
   expect((await post("/token",chat.client_id,renew)).status).toBe(200);
@@ -751,6 +766,10 @@ it("isolates ChatGPT registration, code exchange, refresh and revocation from Cl
   await post("/revoke",chat.client_id,{token:access_token});
   expect((await callMcp(access_token)).status).toBe(401);
   expect((await callMcp(other.access_token)).status).toBe(200);
+  const retry = pkce();
+  const reconnect = await approve(chat.client_id,retry.challenge,APPROVAL_PASSWORD,{},callback);
+  const nextCode = new URL(reconnect.headers.get("location")!).searchParams.get("code")!;
+  expect((await post("/token",chat.client_id,{...exchange,code:nextCode,code_verifier:retry.verifier})).status).toBe(200);
 });
 
 it("reviews three years identically over stdio and authenticated HTTP with zero writes", async () => {
@@ -843,6 +862,15 @@ it("documents the current isolation gap between two grants on the same account",
     expect((await read(limited,"list_tags",{scope})).tags).toContainEqual({tag:"#restricted",count:1});
     expect((await read(limited,"random_note",{refresh:false,tags:["restricted"]})).memo.slug).toBe("hidden");
     expect((await read(limited,"get_note",{scope,slug:"hidden"})).memo.content).toContain("#restricted");
-    expect((await read(limited,"list_notes",{scope,limit:1,cursor:first.page.nextCursor})).items[0].slug).toBe("hidden");
+    const resume = {scope,limit:1,cursor:first.page.nextCursor};
+    expect((await read(limited,"list_notes",resume)).items[0].slug).toBe("hidden");
+    expect((await callMcp("unknown")).status).toBe(401);
+    await read(owner,"sync_notes");
+    expect((await read(limited,"list_notes",resume)).error.code).toBe("CURSOR_EXPIRED");
+    vi.stubGlobal("fetch",(url:string | URL,init:RequestInit)=>String(url).startsWith("https://flomoapp.com/")
+      ? new Response("",{status:401}) : original(url,init));
+    const fallback = await read(limited,"random_note",{refresh:true,tags:["restricted"]});
+    expect(fallback.refresh.fallback).toBe("session_sync_cache");
+    expect(fallback.memo.slug).toBe("hidden");
   } finally { await owner.close(); await limited.close(); }
 });

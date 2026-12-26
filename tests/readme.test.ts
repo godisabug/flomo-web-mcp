@@ -5,6 +5,7 @@ const toolNames = [
   "list_notes",
   "search_notes",
   "get_note",
+  "get_sync_status",
   "list_tags",
   "sync_notes",
   "random_note",

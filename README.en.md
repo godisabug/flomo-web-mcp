@@ -51,26 +51,29 @@ Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `fals
 
 | Tool | Description |
 | --- | --- |
-| `list_notes` | List recent memos, newest first. |
+| `get_sync_status` | Inspect sync progress, last commit time and coverage locally without reading bodies. |
+| `list_notes` | List recent or historical memos, newest first by default. |
 | `search_notes` | Search recent memos by keyword; pass `scope: "all_synced_notes"` to search the sync cache. |
 | `get_note` | Get one memo by `slug`; supports `scope`, and `includeHtml: true` also returns the raw rich-text HTML. |
 | `list_tags` | List tags with memo counts, most used first; supports `scope`. |
 | `sync_notes` | Sync memos into the in-memory cache and return only sync statistics; with an existing cache it fetches only changes since the last sync, and `full: true` forces a full rebuild. |
 | `random_note` | Return one random memo from the sync cache, syncing first if the cache is missing or older than 10 minutes. Supports `tags`, `excludeTags`, and `refresh`, and falls back to the session cache if a refresh fails. |
-| `create_note` | Create a memo, optionally with `tags`. |
+| `create_note` | Available with writes enabled. Create a memo, optionally with `tags`. |
 | `ping` | Check that the server is reachable. |
 
 Tools return compact JSON. To save context, memos include only `content`, which keeps line breaks and list structure, and omit the raw `html` by default.
 
 ### Recent memos and full sync
 
-By default, `list_notes`, `search_notes`, `get_note`, and `list_tags` only see the recent batch of memos returned by flomo Web. To cover every memo, call `sync_notes` to build the cache, then pass this to those tools:
+List, search, lookup and tag counts default to recent memos. For history, pass the following option. Missing or stale snapshots refresh automatically.
 
 ```json
 {
   "scope": "all_synced_notes"
 }
 ```
+
+Check `scope.complete` and use `sync_notes` for partial coverage. List and search support `projection: "metadata"` before a selective `get_note`. Pass `page.nextCursor` as `cursor` with unchanged arguments. See [filters and write outcomes](docs/read-first.md) and [deployment and verification](docs/operations.md).
 
 The first sync fetches every memo. Later `sync_notes` calls, including `random_note`'s automatic refresh, fetch only memos created, edited, or deleted since the last sync and merge them into the cache. The result's `mode` is `full` or `incremental`; `synced` counts memos added or updated by this run, `removed` counts deleted memos removed from the cache, and `totalCached` is the cache size.
 
