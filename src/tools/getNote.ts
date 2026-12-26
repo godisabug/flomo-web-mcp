@@ -34,6 +34,7 @@ export function registerGetNoteTool(server: McpServer, readClient: FlomoReadClie
           };
           const { items, status, refresh } = await loadHistory(readClient, {
             read: lookup,
+            force: readClient.supportsSnapshotQueries?.(scope, "detail") === true ? undefined : false,
           });
           const memo = items[0] ?? null;
           return {

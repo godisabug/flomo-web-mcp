@@ -541,6 +541,7 @@ it("excludes impossible calendar dates instead of rolling them into the next mon
       .mockResolvedValue(
         page(
           { ...row("invalid"), updated_at: "2024-02-30 12:00:00" },
+          { ...row("loose"), updated_at: "2024-2-30 12:00:00 GMT" },
           { ...row("offset"), updated_at: "2024-02-30T12:00:00Z" },
           { ...row("leap"), updated_at: "2024-02-29T12:00:00Z" },
         ),
@@ -548,7 +549,7 @@ it("excludes impossible calendar dates instead of rolling them into the next mon
   );
   expect(
     await call(client, "list_notes", { updatedFrom: "2024-02-29T00:00:00Z", updatedTo: "2024-03-02T00:00:00Z" }),
-  ).toMatchObject({ items: [{ slug: "leap" }], excludedInvalidTime: 2 });
+  ).toMatchObject({ items: [{ slug: "leap" }], excludedInvalidTime: 3 });
 });
 
 it.each([true, false])("respects host filtering with explicit opt-out %s", async (explicit) => {
@@ -728,4 +729,15 @@ it("binds recent cursors to the host snapshot even when the batch is a copy", as
   expect(await call(client, "list_notes", next)).toMatchObject({ items: [{ slug: "b" }] });
   batch = [...batch];
   expect(await call(client, "list_notes", next)).toMatchObject({ error: { code: "CURSOR_EXPIRED" } });
+});
+
+it("keeps a standalone local detail override independent of web sync", async () => {
+  const app = instance(true);
+  const memo = { slug: "local", content: "fixture", tags: [], url: "", createdAt: "", updatedAt: "" };
+  app.readClient.getSyncedBySlug = async () => memo;
+  const client = await app.connect();
+  const upstream = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", upstream);
+  expect(await call(client, "get_note", { ...historyScope, slug: "local" })).toMatchObject({ memo });
+  expect(upstream).not.toHaveBeenCalled();
 });

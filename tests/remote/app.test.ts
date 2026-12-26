@@ -970,6 +970,10 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
       req.end();
     `,
       );
+      const logs = await compose("logs", "--no-color", "--no-log-prefix", "gateway");
+      expect((logs.stdout + logs.stderr).split("\n")).toContainEqual(
+        expect.stringMatching(/"target":"denied\.invalid:443","reason":"host not allowed"/),
+      );
       const secret = process.env.FLOMO_TEST_SECRET;
       if (!secret) throw new Error("Missing synthetic credential");
       const { code, verifier } = await authorize();
