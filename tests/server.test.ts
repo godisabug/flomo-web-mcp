@@ -32,6 +32,7 @@ describe("createFlomoMcpServer", () => {
       expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
         "create_note",
         "get_note",
+        "get_sync_status",
         "list_notes",
         "list_tags",
         "ping",
@@ -276,7 +277,7 @@ describe("createFlomoMcpServer", () => {
         ];
       },
       async listSynced() {
-        return [];
+        return this.searchSynced("sync");
       },
       async getSyncedBySlug() {
         return null;

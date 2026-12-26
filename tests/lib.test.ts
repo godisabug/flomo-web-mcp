@@ -15,10 +15,10 @@ describe("library entry point", () => {
   it("lets several servers share one set of flomo clients", async () => {
     const list = vi.fn(async () => []);
     const readClient = {
-      list,
+      list: async () => [],
       search: async () => [],
       getBySlug: async () => null,
-      getRecentBatch: async () => [],
+      getRecentBatch: list,
       syncAll: async () => {
         throw new Error("not used");
       },

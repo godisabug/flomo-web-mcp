@@ -1,3 +1,4 @@
+import { queryNotes } from "./query.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { FlomoReadClient } from "../types/flomo.js";
@@ -24,23 +25,6 @@ export function registerSearchNotesTool(server: McpServer, readClient: FlomoRead
       },
       annotations: readOnlyToolAnnotations,
     },
-    async ({ query, limit, scope }) =>
-      runJsonTool(async () => {
-        if (scope === "all_synced_notes") {
-          const items = await readClient.searchSynced(query, limit);
-          const status = readClient.getSyncStatus();
-          return {
-            ok: true,
-            items: toPublicMemos(items),
-            scope: allSyncedNotesScope(status.complete, status.syncedAt),
-          };
-        }
-
-        return {
-          ok: true,
-          items: toPublicMemos(await readClient.search(query, limit)),
-          scope: recentNotesScope(),
-        };
-      }),
+    async (args) => runJsonTool(() => queryNotes(readClient, args)),
   );
 }

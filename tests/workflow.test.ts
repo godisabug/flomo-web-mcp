@@ -46,6 +46,7 @@ it("shares overlapping syncs and keeps another session's creation", async () => 
   const first = call(a,"sync_notes");
   await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce());
   const second = call(b,"sync_notes");
+  expect(await call(a,"get_sync_status")).toMatchObject({synced:false,syncing:true,totalCached:0});
   expect(await call(b,"create_note",{content:"sample"})).toMatchObject({ok:true});
   finish(page(row("old")));
   expect(await first).toMatchObject({complete:true,totalCached:2});
@@ -81,4 +82,20 @@ it("never retries an ambiguous create after losing its response", async () => {
   expect((await call(client,"create_note",{content:"  "})).error)
     .toMatchObject({code:"BAD_REQUEST",outcome:"not_applied",retryable:false});
   expect(writes).toEqual(["PUT"]);
+});
+
+it("reports local sync status and separates source coverage from query remainder", async () => {
+  const client = await instance(true).connect();
+  const upstream = vi.fn().mockResolvedValueOnce(page(row("one"))).mockResolvedValueOnce(page(row("two")));
+  vi.stubGlobal("fetch",upstream);
+  expect(await call(client,"get_sync_status")).toEqual({ok:true,synced:false,totalCached:0,complete:false,syncing:false});
+  expect(upstream).not.toHaveBeenCalled();
+  await call(client,"sync_notes",{pageSize:1,maxPages:1});
+  const args = {...historyScope,query:"sample",limit:1};
+  expect(await call(client,"search_notes",args)).toMatchObject({scope:{complete:false},page:{hasMore:false}});
+  await call(client,"sync_notes");
+  const status = await call(client,"get_sync_status");
+  expect(status).toMatchObject({complete:true,totalCached:2,syncing:false});
+  expect(await call(client,"search_notes",args)).toMatchObject({scope:{complete:true,syncedAt:status.syncedAt},page:{hasMore:true}});
+  expect(upstream).toHaveBeenCalledTimes(2);
 });

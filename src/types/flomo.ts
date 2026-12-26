@@ -49,6 +49,7 @@ export interface FlomoReadClient {
   searchSynced(query: string, limit?: number): Promise<Memo[]>;
   listSynced(): Promise<Memo[]>;
   getSyncedBySlug(slug: string): Promise<Memo | null>;
+  isSyncing?(): boolean;
   getSyncStatus(): SyncNotesStatus;
 }
 

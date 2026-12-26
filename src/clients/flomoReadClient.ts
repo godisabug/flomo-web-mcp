@@ -81,6 +81,10 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     return this.requireSyncedItems().find((item) => item.slug === slug) ?? null;
   }
 
+  isSyncing(): boolean {
+    return this.syncCache.syncing;
+  }
+
   getSyncStatus(): SyncNotesStatus {
     return this.syncCache.snapshot()?.status ?? { synced: false, totalCached: 0, complete: false };
   }
@@ -144,6 +148,10 @@ export class BearerFlomoReadClient implements FlomoReadClient {
 }
 
 export function filterMemos(items: readonly Memo[], query: string, limit = DEFAULT_LIMIT): Memo[] {
+  return matchingMemos(items, query).slice(0, normalizeLimit(limit));
+}
+
+export function matchingMemos(items: readonly Memo[], query: string): Memo[] {
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) {
     return [];
@@ -154,7 +162,7 @@ export function filterMemos(items: readonly Memo[], query: string, limit = DEFAU
       const haystack = `${item.content}\n${item.tags.join(" ")}`.toLowerCase();
       return haystack.includes(normalizedQuery);
     })
-    .slice(0, normalizeLimit(limit));
+    ;
 }
 
 function extractMemoArray(raw: unknown): unknown[] {
@@ -192,7 +200,7 @@ function normalizeLimit(limit: number): number {
   return normalizeBoundedInteger(limit, DEFAULT_LIMIT, MAX_LIMIT);
 }
 
-function sortMemosByCreatedAtDesc(items: Memo[]): Memo[] {
+export function sortMemosByCreatedAtDesc(items: Memo[]): Memo[] {
   return items
     .map((item, index) => ({ item, index, createdAt: timestampToMilliseconds(item.createdAt) }))
     .sort((left, right) => right.createdAt - left.createdAt || left.index - right.index)

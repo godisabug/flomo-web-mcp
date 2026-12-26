@@ -51,6 +51,10 @@ export class SessionSyncCache {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  get syncing(): boolean {
+    return this.tail !== undefined;
+  }
+
   sync(options: SyncNotesOptions = {}): Promise<SyncNotesResult> {
     const pageSize = normalizeBoundedInteger(options.pageSize, DEFAULT_SYNC_PAGE_SIZE, MAX_SYNC_PAGE_SIZE);
     const maxPages = normalizeBoundedInteger(options.maxPages, DEFAULT_SYNC_MAX_PAGES, MAX_SYNC_MAX_PAGES);

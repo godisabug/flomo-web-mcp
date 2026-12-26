@@ -95,7 +95,7 @@ describe("OAuth flow", () => {
     try {
       await client.connect(transport);
       const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
-      expect(names).toEqual(["create_note", "get_note", "list_notes", "list_tags", "ping", "random_note", "search_notes", "sync_notes"]);
+      expect(names).toEqual(["create_note", "get_note", "get_sync_status", "list_notes", "list_tags", "ping", "random_note", "search_notes", "sync_notes"]);
       const ping = await client.callTool({ name: "ping", arguments: {} });
       expect(JSON.stringify(ping.content)).toContain('\\"ok\\":true');
     } finally {
@@ -707,6 +707,11 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
     } finally { await client.close(); }
     await restartReadOnly(env);
     const next = await refresh(first.refresh_token);
+    const rebuilt = await remoteClient(next.access_token);
+    try {
+      const result = await rebuilt.callTool({name:"get_sync_status",arguments:{}});
+      expect(JSON.parse((result.content as {text:string}[])[0].text)).toMatchObject({synced:false,totalCached:0});
+    } finally { await rebuilt.close(); }
     expect((await callMcp(next.access_token)).status).toBe(200);
     const response = await fetch(base+"/revoke",{method:"POST",body:new URLSearchParams({
       client_id:CLIENT_ID,client_secret:CLIENT_SECRET,token:next.refresh_token,
