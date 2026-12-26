@@ -1,3 +1,5 @@
+import { matchesTags } from "../randomMemo.js";
+import { normalizeTags } from "../parsers/tagParser.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { matchingMemos } from "../clients/flomoReadClient.js";
@@ -9,6 +11,9 @@ import { loadHistory } from "./history.js";
 
 export const queryFields = {
   limit: limitSchema,
+  tags: z.array(z.string()).optional().describe("Include these tags and descendants."),
+  tagMode: z.enum(["any","all"]).optional().describe("Require any (default) or all included tags."),
+  excludeTags: z.array(z.string()).optional().describe("Exclude these tags and descendants even when included."),
   scope: scopeSchema,
   cursor: z.string().optional().describe("Continue the same query with page.nextCursor, keeping all arguments unchanged."),
 };
@@ -33,7 +38,9 @@ function expired(): never {
 export async function queryNotes(client: FlomoReadClient, args: Query) {
   const { scope = "recent_notes", limit = 20, cursor } = args;
   const query = args.query?.trim().toLowerCase();
-  const key = JSON.stringify([scope, limit, query]);
+  const filters = { tags: normalizeTags(args.tags).sort(), excludeTags: normalizeTags(args.excludeTags).sort() };
+  const tagMode = args.tagMode ?? "any";
+  const key = JSON.stringify([scope, limit, query, filters, tagMode]);
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
   let offset = 0;
@@ -58,7 +65,8 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
     items = await client.getRecentBatch();
   }
 
-  const matches = query === undefined ? [...items] : matchingMemos(items, query);
+  const candidates = items.filter(item => matchesTags(item, filters, tagMode));
+  const matches = query === undefined ? candidates : matchingMemos(candidates, query);
   matches.sort((a,b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) ||
     (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   const end = offset + limit;

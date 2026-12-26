@@ -15,3 +15,7 @@ Set scope to all_synced_notes for history. Missing or older-than-ten-minute snap
 列表和搜索默认 20 条，最多 100。原样保留工具、范围和参数，将 page.nextCursor 放进 cursor。它与同步位置不同。快照更新、创建回填、重启、条件变化或游标被淘汰时，CURSOR_EXPIRED 要求从头重查。近期续页沿用原批次。
 
 List and search default to 20 results, maximum 100. Pass page.nextCursor as cursor with the same tool and parameters. This never advances sync. Restart the query on CURSOR_EXPIRED after snapshot replacement, local creation, restart, parameter changes or eviction (256 outstanding cursors per read client). Recent pagination stays on one batch. Custom library clients should expose currentItems with stable array identity until replacement for reliable invalidation.
+
+tags 支持父标签，tagMode 默认 any，all 要求全部匹配。excludeTags 始终优先，先筛选再分页。
+
+Use tags with tagMode any (default) or all. Parent tags include descendants. excludeTags wins before pagination.

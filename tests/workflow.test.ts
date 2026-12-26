@@ -150,3 +150,15 @@ it("pages one snapshot deterministically and rejects stale cursors before any re
   expect(await call(client,"search_notes",{...search,cursor:before.page.nextCursor})).toMatchObject(expired);
   expect(upstream).toHaveBeenCalledTimes(3);
 });
+
+it("applies hierarchical any/all and exclusion before paging", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(page(...["#workshop","#work/a #x #skip/b","#work/b","#work/c #x","#x"].map(
+    (tags,i)=>({...row(String(i)),content:"sample "+tags})))));
+  const args = {tags:["work","#x"],excludeTags:["skip"],limit:1};
+  const first = await call(client,"list_notes",args);
+  expect(first.items[0].slug).toBe("2");
+  expect((await call(client,"list_notes",{...args,tags:["x","work"],cursor:first.page.nextCursor})).items[0].slug).toBe("3");
+  expect((await call(client,"list_notes",{...args,tagMode:"all",cursor:first.page.nextCursor})).error.code).toBe("CURSOR_EXPIRED");
+  expect(await call(client,"search_notes",{...args,tagMode:"all",query:"sample"})).toMatchObject({items:[{slug:"3"}],page:{hasMore:false}});
+});
