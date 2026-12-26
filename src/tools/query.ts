@@ -48,6 +48,7 @@ interface Continuation {
   offset: number;
   identity?: WeakRef<readonly Memo[]>;
   revision: string;
+  generation?: number;
   refresh?: Awaited<ReturnType<typeof loadHistory>>["refresh"];
   status: SyncNotesStatus;
 }
@@ -103,6 +104,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   const key = createHash("sha256").update(JSON.stringify(conditions)).digest("hex");
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
+  const generation = scope === "recent_notes" ? client.recentGeneration : undefined;
   let offset = 0;
   let prior: Continuation | undefined;
   let identity: Continuation["identity"];
@@ -111,7 +113,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   let status = { ...client.getSyncStatus() };
   if (cursor !== undefined) {
     const entry = pages.get(cursor);
-    if (!entry || entry.key !== key) expired();
+    if (!entry || entry.key !== key || entry.generation !== generation) expired();
     if (scope === "all_synced_notes" && !sameHistory(entry.status, status)) expired();
     if (entry.identity) {
       const current = client.currentItems?.(scope);
@@ -152,13 +154,14 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       key,
       offset,
       identity,
+      generation,
       revision: prior?.revision ?? fingerprint(items),
       refresh,
       status,
     });
     return token;
   }
-  return { items, offset, refresh, status, continueAt, prior };
+  return { items, offset, refresh, status, continueAt, prior, generation };
 }
 
 function select(items: readonly Memo[], conditions: Conditions) {
@@ -216,8 +219,16 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   }
   const conditions = normalize(args);
   const { scope, limit } = conditions;
-  const { items, offset, refresh, status, continueAt, prior } = await readPageSource(client, conditions, args.cursor);
+  const { items, offset, refresh, status, continueAt, prior, generation } = await readPageSource(
+    client,
+    conditions,
+    args.cursor,
+  );
   // Check the version after the final await. Selection and slicing must run in this same turn.
+  if (scope === "recent_notes" && client.recentGeneration !== generation) {
+    if (prior) expired();
+    throw new FlomoRequestError("REMOTE_CHANGED", "读取期间近期笔记已变化，请重新查询。");
+  }
   if (prior) {
     if (client.supportsSnapshotQueries?.(scope) !== true) expired();
     if (prior.identity && client.currentItems?.(scope) !== items) expired();

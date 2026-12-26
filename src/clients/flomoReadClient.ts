@@ -23,6 +23,7 @@ const DEFAULT_SYNC_ENDPOINT = "/api/v1/memo/updated/";
 
 export class BearerFlomoReadClient implements FlomoReadClient {
   private cache?: { expiresAt: number; items: Memo[] };
+  private generation = 0;
   private loadingRecent?: Promise<Memo[]>;
   private readonly syncCache: SessionSyncCache;
 
@@ -115,7 +116,12 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     return this.syncCache.snapshot()?.status ?? { synced: false, totalCached: 0, complete: false };
   }
 
+  get recentGeneration(): number {
+    return this.generation;
+  }
+
   recordCreated(memo: Memo): void {
+    this.generation++;
     this.cache = undefined;
     this.loadingRecent = undefined;
     this.syncCache.recordCreated(memo);

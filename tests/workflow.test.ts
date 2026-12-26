@@ -866,3 +866,33 @@ it("validates RFC dates before applying numeric offsets", async () => {
     excludedInvalidTime: 1,
   });
 });
+
+it("rejects a cache hit invalidated before the snapshot lookup", async () => {
+  const app = instance(false);
+  const client = await app.connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"))));
+  const reader = app.readClient;
+  const batch = await reader.getRecentBatch();
+  const get = reader.getRecentBatch.bind(reader);
+  const { BearerFlomoReadClient } = await import("../src/clients/flomoReadClient.js");
+  if (!(reader instanceof BearerFlomoReadClient)) throw new Error("Expected built-in client");
+  reader.supportsSnapshotQueries = () => true;
+  reader.getRecentBatch = async () => {
+    const hit = await get();
+    reader.recordCreated({ ...batch[0], slug: "created" });
+    return hit;
+  };
+  expect(await call(client, "list_notes", { limit: 1 })).toMatchObject({ error: { code: "REMOTE_CHANGED" } });
+});
+
+it("parses UTC suffixes on sync page boundaries", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(page({ ...row("utc"), updated_at: "2024-03-10 00:00:00 UTC" }))
+      .mockResolvedValueOnce(page()),
+  );
+  expect(await call(client, "sync_notes", { pageSize: 1 })).toMatchObject({ complete: true });
+});

@@ -41,6 +41,8 @@ export interface SyncNotesStatus {
 }
 
 export interface FlomoReadClient {
+  /** Changes when a local write invalidates cached and in-flight recent batches. */
+  readonly recentGeneration?: number;
   /** Opt into snapshot queries for a scope even before the first batch has loaded. */
   supportsSnapshotQueries?(scope: NotesScopeSource, operation?: "detail"): boolean;
   /** Same array identity until this snapshot is replaced, including on local creation. */
