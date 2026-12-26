@@ -29,3 +29,11 @@ Paste the printed endpoint in the App, authorize and read one known fixture with
 Select New Blueprint with the revision containing render.yaml. Check the [current price](https://render.com/pricing) for paid Starter compute plus 1 GB of storage. Render lacks the Docker egress allowlist. Enter only FLOMO_AUTHORIZATION and OAUTH_APPROVAL_PASSWORD (12+ characters). Copy the /mcp URL from startup logs and perform the fixture read above. Rotate credentials or secrets in Environment. Upgrade via Manual Deploy. Delete the service and disk and check billing to uninstall.
 
 2026-12-26 · 待验证 / Pending live validation. Record time to acquire credentials separately. Start the ten-minute target at Blueprint creation with credentials ready and stop when the App shows the expected memo. No cloud account, device, plan or elapsed time verified.
+
+## Claude
+
+授权时核对回调 https://claude.ai/api/mcp/auth_callback 。客户端可将 token 和客户端认证提交到 POST /revoke 撤销对应登录。重建需保留状态卷、地址和密钥。OAuth 刷新不能修复 flomo Web 登录，遇到 AUTH_EXPIRED 需更新 Web 凭据。
+
+Check the exact callback above. A client can post its token and client authentication to /revoke to end that sign-in. Preserve state, origin and secret across rebuilds. OAuth refresh cannot renew an expired Web session. Replace the Web credentials on AUTH_EXPIRED.
+
+2026-12-26 · Loopback SDK with synthetic data only. 公网 HTTPS、Claude 真机、套餐和耗时待验证 / Public HTTPS, device, plan and timing pending. Verify discovery, fixture read, refresh across restart, revocation and reconnection separately.

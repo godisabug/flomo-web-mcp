@@ -38,7 +38,7 @@ export function createApp({ connector, flomo, clients, now }: AppOptions): expre
     res.json({ ok: true });
   });
 
-  app.use("/token", express.urlencoded({ extended: false }), acceptBasicClientAuth);
+  app.use(["/token", "/revoke"], express.urlencoded({ extended: false }), acceptBasicClientAuth);
   app.use(
     mcpAuthRouter({
       provider,

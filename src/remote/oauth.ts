@@ -207,6 +207,11 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     return this.issueTokens(client.client_id, scopes ?? payload.scp, payload.gid, check.gen);
   }
 
+  async revokeToken(client: OAuthClientInformationFull, { token }: { token: string }): Promise<void> {
+    const payload = this.readToken(token, "refresh") ?? this.readToken(token, "access");
+    if (payload?.cid === client.client_id) this.grants.revoke(payload.gid);
+  }
+
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const payload = this.readToken(token, "access");
     if (

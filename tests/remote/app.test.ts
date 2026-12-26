@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { EnvConfig } from "../../src/lib.js";
@@ -30,14 +30,14 @@ let server: Server;
 let base: string;
 let clock: number;
 
-async function start(env: Record<string, string> = {}): Promise<void> {
+async function start(env: Record<string, string> = {}, config = flomo): Promise<void> {
   const connector = loadConnectorConfig({
     PUBLIC_URL: "http://localhost",
     OAUTH_CLIENT_ID: CLIENT_ID,
     OAUTH_CLIENT_SECRET: CLIENT_SECRET,
     ...env,
   });
-  const app = createApp({ connector, flomo, now: () => clock });
+  const app = createApp({ connector, flomo: config, now: () => clock });
   server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
   });
@@ -50,6 +50,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -673,3 +674,45 @@ function callMcp(accessToken: string): Promise<Response> {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
 }
+
+async function remoteClient(access: string) {
+  const client = new Client({name:"fixture",version:"1"});
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
+    requestInit:{headers:{Authorization:"Bearer " + access}},
+  }));
+  return client;
+}
+
+async function restartReadOnly(env: Record<string,string> = {}) {
+  await new Promise(resolve => server.close(resolve));
+  await start(env,{...flomo,readOnly:true,authorization:"Bearer synthetic"});
+}
+
+it("reads a fixture, refreshes after restart and revokes a single Claude grant", async () => {
+  const dir = mkdtempSync(join(tmpdir(),"oauth-"));
+  const env = {STATE_FILE:join(dir,"state.json")};
+  const original = fetch;
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) =>
+    String(url).startsWith("https://flomoapp.com/") ?
+      Response.json({data:[{slug:"demo",content:"sample",updated_at:1710000100}]}) : original(url,init));
+  try {
+    await restartReadOnly(env);
+    const first = await signIn();
+    const client = await remoteClient(first.access_token);
+    try {
+      expect((await client.listTools()).tools.map(t=>t.name)).not.toContain("create_note");
+      const result = await client.callTool({name:"list_notes",arguments:{}});
+      expect(JSON.stringify(result.content)).toContain("demo");
+      expect((await client.callTool({name:"sync_notes",arguments:{}})).isError).toBeFalsy();
+    } finally { await client.close(); }
+    await restartReadOnly(env);
+    const next = await refresh(first.refresh_token);
+    expect((await callMcp(next.access_token)).status).toBe(200);
+    const response = await fetch(base+"/revoke",{method:"POST",body:new URLSearchParams({
+      client_id:CLIENT_ID,client_secret:CLIENT_SECRET,token:next.refresh_token,
+    })});
+    expect(response.status).toBe(200);
+    expect((await callMcp(next.access_token)).status).toBe(401);
+    expect((await callMcp((await signIn()).access_token)).status).toBe(200);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
