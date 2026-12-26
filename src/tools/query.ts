@@ -5,6 +5,7 @@ import { z } from "zod";
 import { matchingMemos } from "../clients/flomoReadClient.js";
 import type { Memo } from "../models/memo.js";
 import type { FlomoReadClient } from "../types/flomo.js";
+import { parseDateTimeInTimeZone } from "../utils/time.js";
 import { FlomoRequestError } from "../utils/errors.js";
 import { allSyncedNotesScope, limitSchema, recentNotesScope, scopeSchema, toPublicMemos } from "./common.js";
 import { loadHistory } from "./history.js";
@@ -116,8 +117,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       ({ items, status } = await loadHistory(client, { force: false }));
       if (entry.syncedAt !== status.syncedAt) expired();
     }
-    revision = fingerprint(items);
-    if (revision !== entry.revision) expired();
+    revision = entry.revision;
     ({ offset, refresh } = entry);
   } else if (scope === "all_synced_notes") {
     ({ items, status, refresh } = await loadHistory(client));
@@ -139,7 +139,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
     });
     return token;
   }
-  return { items, offset, refresh, status, continueAt };
+  return { items, offset, refresh, status, continueAt, revision };
 }
 
 function select(items: readonly Memo[], conditions: Conditions) {
@@ -147,26 +147,26 @@ function select(items: readonly Memo[], conditions: Conditions) {
   const candidates = items.filter((item) => matchesTags(item, filters, tagMode));
   const found = query === undefined ? candidates : matchingMemos(candidates, query);
   let excludedInvalidTime = 0;
-  const matches = found.filter((item) => {
-    const c = Date.parse(item.createdAt);
-    const u = Date.parse(item.updatedAt);
+  const ranked: { item: Memo; time: number }[] = [];
+  for (const item of found) {
+    const c = created || sortBy === "createdAt" ? parseDateTimeInTimeZone(item.createdAt, "UTC") : NaN;
+    const u = updated || sortBy === "updatedAt" ? parseDateTimeInTimeZone(item.updatedAt, "UTC") : NaN;
     if ((created && !Number.isFinite(c)) || (updated && !Number.isFinite(u))) {
       excludedInvalidTime++;
-      return false;
+      continue;
     }
-    return (
-      (!created || (created.start <= c && c < created.end)) && (!updated || (updated.start <= u && u < updated.end))
-    );
-  });
-  matches.sort((a, b) => {
-    const left = Date.parse(a[sortBy]),
-      right = Date.parse(b[sortBy]);
+    if (created && (c < created.start || c >= created.end)) continue;
+    if (updated && (u < updated.start || u >= updated.end)) continue;
+    ranked.push({ item, time: sortBy === "createdAt" ? c : u });
+  }
+  ranked.sort(({ item: a, time: left }, { item: b, time: right }) => {
     const difference =
       Number.isFinite(left) && Number.isFinite(right)
         ? (left - right) * (order === "asc" ? 1 : -1)
         : Number(Number.isFinite(right)) - Number(Number.isFinite(left));
     return difference || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
   });
+  const matches = ranked.map((row) => row.item);
   return { matches, excludedInvalidTime };
 }
 
@@ -197,7 +197,13 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   }
   const conditions = normalize(args);
   const { scope, limit } = conditions;
-  const { items, offset, refresh, status, continueAt } = await readPageSource(client, conditions, args.cursor);
+  const { items, offset, refresh, status, continueAt, revision } = await readPageSource(
+    client,
+    conditions,
+    args.cursor,
+  );
+  // Check the version after the final await. Selection and slicing must run in this same turn.
+  if (revision !== undefined && fingerprint(items) !== revision) expired();
   const { matches, excludedInvalidTime } = select(items, conditions);
   const end = offset + limit;
   const hasMore = matches.length > end;

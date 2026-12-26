@@ -551,16 +551,17 @@ it("excludes impossible calendar dates instead of rolling them into the next mon
   ).toMatchObject({ items: [{ slug: "leap" }], excludedInvalidTime: 2 });
 });
 
-it("does not bypass host filtering when advanced queries are disabled", async () => {
+it.each([true, false])("respects host filtering with explicit opt-out %s", async (explicit) => {
   const config = loadEnv({});
   const shared = createFlomoClients(config);
   const raw = vi.fn(async () => [
     { slug: "private", content: "hidden", url: "", tags: [], createdAt: "", updatedAt: "" },
   ]);
   const readClient = Object.assign(shared.readClient, {
-    supportsSnapshotQueries: () => false,
+    ...(explicit ? { supportsSnapshotQueries: () => false } : {}),
     list: async () => [],
     search: async () => [],
+    searchSynced: async () => [],
     getRecentBatch: raw,
     listSynced: raw,
     getSyncStatus: () => ({ synced: true, complete: true, syncedAt: new Date().toISOString(), totalCached: 1 }),
@@ -587,4 +588,31 @@ it("never skips notes silently after a library user mutates the recent batch", a
   batch.shift();
   const next = await call(client, "list_notes", { limit: 1, cursor: first.page.nextCursor });
   expect(next).toMatchObject({ ok: false, error: { code: "CURSOR_EXPIRED" } });
+});
+
+it("checks custom snapshot calendar dates before filtering", async () => {
+  const app = instance(true);
+  app.readClient.supportsSnapshotQueries = () => true;
+  app.readClient.getRecentBatch = async () => [
+    { slug: "invalid", content: "fixture", url: "", tags: [], createdAt: "2023-02-29T12:00:00Z", updatedAt: "" },
+  ];
+  expect(await call(await app.connect(), "list_notes", { createdFrom: "2023-03-01T00:00:00Z" })).toMatchObject({
+    items: [],
+    excludedInvalidTime: 1,
+  });
+});
+
+it("checks the cursor after queued mutations and before slicing", async () => {
+  const app = instance(true);
+  const client = await app.connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"), row("c"))));
+  const first = await call(client, "list_notes", { limit: 1 });
+  const batch = await app.readClient.getRecentBatch();
+  app.readClient.currentItems = () => {
+    queueMicrotask(() => batch.shift());
+    return batch;
+  };
+  expect(await call(client, "list_notes", { limit: 1, cursor: first.page.nextCursor })).toMatchObject({
+    error: { code: "CURSOR_EXPIRED" },
+  });
 });
