@@ -2,11 +2,8 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
 
 # Only a fresh PR update may supersede an earlier one. Isolate manual reruns.
 concurrency:
@@ -20,45 +17,59 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        # The declared minimum (package.json#engines) plus current LTS releases.
-        node-version: ["20.19.0", "22.x", "24.x"]
+        # The package minimum and supported Node.js LTS release lines.
+        node-version: ["20.19.0", "22.x", "24.x", "26.x"]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify
+      - name: Check workflow syntax and permissions
+        if: matrix.node-version == '24.x'
+        uses: godisabug/workflows/lint-workflows@90e44cc252fdfbefff65a39ec4b317c5f0001ca2 # v1.1.1
+      - name: Check CI scripts
+        if: matrix.node-version == '24.x'
+        run: |
+          shellcheck .github/scripts/*.sh
+      - name: Install locked dependencies without an extra prepare build
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
+      - name: Verify in UTC
         run: npm run verify
-
-      - name: Test with UTC host timezone
-        run: npm test
         env:
           TZ: UTC
+      - name: Test with a non-UTC host timezone
+        if: matrix.node-version == '24.x' || matrix.node-version == '26.x'
+        run: npm test
+        env:
+          TZ: ${{ matrix.node-version == '24.x' && 'Asia/Shanghai' || 'America/New_York' }}
+      - name: Check the publishable tarball
+        if: matrix.node-version == '24.x'
+        run: .github/scripts/pack.sh
 
   compose-smoke:
     env:
-      COMPOSE_PROJECT_NAME: flomo-ci-${{ github.run_id }}
-    runs-on: ubuntu-latest
+      COMPOSE_PROJECT_NAME: flomo-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      # All Compose invocations, including the recreate test, run from deploy/docker.
+      COMPOSE_FILE: compose.yaml:../../.github/compose.ci.yaml
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.x"
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
       - name: Start a disposable connector with a synthetic upstream
         working-directory: deploy/docker
         run: |
@@ -76,7 +87,7 @@ jobs:
           printf "OAUTH_CLIENT_SECRET=%s\n" "$secret" >>.env
           printf "FLOMO_TEST_SECRET=%s\n" "$secret" >>"$GITHUB_ENV"
           docker compose build server
-          docker compose up -d --wait --no-build --pull never
+          docker compose up -d --wait --wait-timeout 90 --no-build --pull never
           docker compose exec -d server node -e '
             require("node:http").createServer((req,res) => {
               if (req.method !== "GET") return res.writeHead(405).end()
@@ -89,4 +100,5 @@ jobs:
       - name: Remove temporary containers and login records
         if: always()
         working-directory: deploy/docker
-        run: docker compose down --volumes
+        run: |
+          if [[ -f .env ]]; then docker compose down --volumes; fi

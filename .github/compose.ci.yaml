@@ -1,0 +1,11 @@
+# Keep the image health command and the production Compose file intact.
+# Both first startup and the forced recreation should detect readiness promptly.
+services:
+  server:
+    healthcheck:
+      interval: 2s
+      retries: 15
+  gateway:
+    healthcheck:
+      interval: 2s
+      retries: 15

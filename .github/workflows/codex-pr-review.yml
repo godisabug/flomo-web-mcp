@@ -1,10 +1,8 @@
-# Codex reviews each PR; see https://github.com/godisabug/workflows#codex-pr-审查
+# Review ready PRs once, keep CI on every update; see https://github.com/godisabug/workflows#codex-pr-审查
 name: Codex PR review
 
 on:
   pull_request:
-    # Review when ready. A fix pushed in response must not request another review.
-    # The reusable workflow skips drafts. Mark ready again for an explicit new pass.
     types: [opened, reopened, ready_for_review]
 
 permissions:
@@ -14,7 +12,11 @@ permissions:
 
 jobs:
   codex:
-    uses: godisabug/workflows/.github/workflows/codex-pr-review.yml@v1
+    uses: godisabug/workflows/.github/workflows/codex-pr-review.yml@90e44cc252fdfbefff65a39ec4b317c5f0001ca2 # v1.1.1
+    with:
+      prefer-native-review: true
+      extra-instructions: |
+        重点核对只读工具、OAuth 令牌轮换和撤销、重启后的持久化、上游允许列表与跨账号缓存隔离。只用合成样本说明问题，不复述凭据或笔记内容。
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       RESPONSES_API_ENDPOINT: ${{ secrets.RESPONSES_API_ENDPOINT }}
