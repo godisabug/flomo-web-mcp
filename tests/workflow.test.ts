@@ -6,7 +6,7 @@ import { createFlomoClients, createFlomoMcpServer, loadEnv } from "../src/lib.js
 const clients: Client[] = [];
 afterEach(async () => {
   vi.unstubAllGlobals();
-  await Promise.all(clients.splice(0).map(client => client.close()));
+  await Promise.all(clients.splice(0).map((client) => client.close()));
 });
 
 function instance(readOnly?: boolean) {
@@ -15,176 +15,291 @@ function instance(readOnly?: boolean) {
   return {
     ...shared,
     async connect() {
-      const [a,b] = InMemoryTransport.createLinkedPair();
-      const client = new Client({name:"test", version:"1"});
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test", version: "1" });
       clients.push(client);
       await createFlomoMcpServer(config, shared).connect(a);
       await client.connect(b);
       return client;
-    }
+    },
   };
 }
 
 async function call(client: Client, name: string, args = {}) {
   const result = await client.callTool({ name, arguments: args });
-  return JSON.parse((result.content as {text:string}[])[0].text);
+  return JSON.parse((result.content as { text: string }[])[0].text);
 }
 
 function row(slug: string) {
   return { slug, content: "<p>sample</p>", updated_at: 1710000100, created_at: 1710000000 };
 }
-const page = (...data: unknown[]) => Response.json({data});
-const historyScope = {scope:"all_synced_notes"};
+const page = (...data: unknown[]) => Response.json({ data });
+const historyScope = { scope: "all_synced_notes" };
 
 it("shares overlapping syncs and keeps another session's creation", async () => {
   const app = instance(false);
-  const a = await app.connect(), b = await app.connect();
+  const a = await app.connect(),
+    b = await app.connect();
   let finish!: (value: Response) => void;
-  const upstream = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
-    .mockResolvedValueOnce(Response.json({data:row("new")}));
+  const upstream = vi
+    .fn()
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ data: row("new") }));
   vi.stubGlobal("fetch", upstream);
-  const first = call(a,"sync_notes");
+  const first = call(a, "sync_notes");
   await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce());
-  const second = call(b,"sync_notes");
-  expect(await call(a,"get_sync_status")).toMatchObject({synced:false,syncing:true,totalCached:0});
-  expect(await call(b,"create_note",{content:"sample"})).toMatchObject({ok:true});
+  const second = call(b, "sync_notes");
+  expect(await call(a, "get_sync_status")).toMatchObject({ synced: false, syncing: true, totalCached: 0 });
+  expect(await call(b, "create_note", { content: "sample" })).toMatchObject({ ok: true });
   finish(page(row("old")));
-  expect(await first).toMatchObject({complete:true,totalCached:2});
+  expect(await first).toMatchObject({ complete: true, totalCached: 2 });
   expect(await second).toEqual(await first);
-  expect((await call(a,"search_notes",{...historyScope,query:"sample"})).items).toHaveLength(2);
+  expect((await call(a, "search_notes", { ...historyScope, query: "sample" })).items).toHaveLength(2);
   expect(upstream).toHaveBeenCalledTimes(2);
 });
 
 it("blocks stale MCP and library writes before sending any request", async () => {
-  expect(loadEnv({FLOMO_READ_ONLY:"true"}).readOnly).toBe(true);
-  expect(loadEnv({FLOMO_READ_ONLY:"false"}).readOnly).toBe(false);
+  expect(loadEnv({ FLOMO_READ_ONLY: "true" }).readOnly).toBe(true);
+  expect(loadEnv({ FLOMO_READ_ONLY: "false" }).readOnly).toBe(false);
   expect(loadEnv({}).readOnly).toBeUndefined();
-  expect(() => loadEnv({FLOMO_READ_ONLY:"yes"})).toThrow();
+  expect(() => loadEnv({ FLOMO_READ_ONLY: "yes" })).toThrow();
   const upstream = vi.fn();
-  vi.stubGlobal("fetch",upstream);
+  vi.stubGlobal("fetch", upstream);
   const app = instance(true);
   const client = await app.connect();
-  expect((await client.listTools()).tools.map(t=>t.name)).not.toContain("create_note");
-  expect((await client.callTool({name:"create_note",arguments:{content:"hello"}})).isError).toBe(true);
-  await expect(app.writeClient.create({content:"hello"})).rejects.toMatchObject({code:"BAD_REQUEST"});
+  expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
+  expect((await client.callTool({ name: "create_note", arguments: { content: "hello" } })).isError).toBe(true);
+  await expect(app.writeClient.create({ content: "hello" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   expect(upstream).not.toHaveBeenCalled();
 });
 
 it("never retries an ambiguous create after losing its response", async () => {
   const writes: string[] = [];
-  vi.stubGlobal("fetch", async (_url:string, request:RequestInit) => {
+  vi.stubGlobal("fetch", async (_url: string, request: RequestInit) => {
     writes.push(request.method!);
     throw new TypeError("response lost");
   });
   const client = await instance().connect();
-  expect((await call(client,"create_note",{content:"memo"})).error)
-    .toMatchObject({code:"REMOTE_CHANGED",outcome:"unknown",retryable:false});
-  expect((await call(client,"create_note",{content:"  "})).error)
-    .toMatchObject({code:"BAD_REQUEST",outcome:"not_applied",retryable:false});
+  expect((await call(client, "create_note", { content: "memo" })).error).toMatchObject({
+    code: "REMOTE_CHANGED",
+    outcome: "unknown",
+    retryable: false,
+  });
+  expect((await call(client, "create_note", { content: "  " })).error).toMatchObject({
+    code: "BAD_REQUEST",
+    outcome: "not_applied",
+    retryable: false,
+  });
   expect(writes).toEqual(["PUT"]);
 });
 
 it("reports local sync status and separates source coverage from query remainder", async () => {
   const client = await instance(true).connect();
-  const upstream = vi.fn().mockResolvedValueOnce(page(row("one"))).mockResolvedValueOnce(page(row("two")));
-  vi.stubGlobal("fetch",upstream);
-  expect(await call(client,"get_sync_status")).toEqual({ok:true,synced:false,totalCached:0,complete:false,syncing:false});
+  const upstream = vi
+    .fn()
+    .mockResolvedValueOnce(page(row("one")))
+    .mockResolvedValueOnce(page(row("two")));
+  vi.stubGlobal("fetch", upstream);
+  expect(await call(client, "get_sync_status")).toEqual({
+    ok: true,
+    synced: false,
+    totalCached: 0,
+    complete: false,
+    syncing: false,
+  });
   expect(upstream).not.toHaveBeenCalled();
-  await call(client,"sync_notes",{pageSize:1,maxPages:1});
-  const args = {...historyScope,query:"sample",limit:1};
-  expect(await call(client,"search_notes",args)).toMatchObject({scope:{complete:false},page:{hasMore:false}});
-  await call(client,"sync_notes");
-  const status = await call(client,"get_sync_status");
-  expect(status).toMatchObject({complete:true,totalCached:2,syncing:false});
-  expect(await call(client,"search_notes",args)).toMatchObject({scope:{complete:true,syncedAt:status.syncedAt},page:{hasMore:true}});
+  await call(client, "sync_notes", { pageSize: 1, maxPages: 1 });
+  const args = { ...historyScope, query: "sample", limit: 1 };
+  expect(await call(client, "search_notes", args)).toMatchObject({
+    scope: { complete: false },
+    page: { hasMore: false },
+  });
+  await call(client, "sync_notes");
+  const status = await call(client, "get_sync_status");
+  expect(status).toMatchObject({ complete: true, totalCached: 2, syncing: false });
+  expect(await call(client, "search_notes", args)).toMatchObject({
+    scope: { complete: true, syncedAt: status.syncedAt },
+    page: { hasMore: true },
+  });
   expect(upstream).toHaveBeenCalledTimes(2);
 });
 
-it("keeps recent reads fast and refreshes stale history with an explicit fallback",async () => {
+it("keeps recent reads fast and refreshes stale history with an explicit fallback", async () => {
   const client = await instance(true).connect();
-  const upstream = vi.fn().mockResolvedValueOnce(page(row("today"))).mockResolvedValueOnce(page(row("old")))
-    .mockResolvedValue(new Response("",{status:401}));
-  vi.stubGlobal("fetch",upstream);
-  await call(client,"list_notes");
+  const upstream = vi
+    .fn()
+    .mockResolvedValueOnce(page(row("today")))
+    .mockResolvedValueOnce(page(row("old")))
+    .mockResolvedValue(new Response("", { status: 401 }));
+  vi.stubGlobal("fetch", upstream);
+  await call(client, "list_notes");
   expect(upstream).toHaveBeenCalledOnce();
   expect(String(upstream.mock.calls[0][0])).toContain("latest_updated_desc");
-  const args = {...historyScope,query:"sample"};
-  expect(await call(client,"search_notes",args)).toMatchObject({items:[{slug:"old"}],refresh:{ok:true}});
-  expect(await call(client,"get_note",{...historyScope,slug:"old"})).toMatchObject({memo:{slug:"old"}});
+  const args = { ...historyScope, query: "sample" };
+  expect(await call(client, "search_notes", args)).toMatchObject({ items: [{ slug: "old" }], refresh: { ok: true } });
+  expect(await call(client, "get_note", { ...historyScope, slug: "old" })).toMatchObject({ memo: { slug: "old" } });
   expect(upstream).toHaveBeenCalledTimes(2);
-  const now = vi.spyOn(Date,"now").mockReturnValue(Date.now()+601000);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601000);
   try {
-    expect(await call(client,"list_tags",historyScope)).toMatchObject({memoCount:1,refresh:{ok:false,fallback:"session_sync_cache",error:{code:"AUTH_EXPIRED"}}});
-    upstream.mockResolvedValueOnce(new Response("",{status:401}));
-    expect(await call(await instance(true).connect(),"search_notes",args)).toMatchObject({ok:false,error:{code:"AUTH_EXPIRED"}});
-  } finally { now.mockRestore(); }
+    expect(await call(client, "list_tags", historyScope)).toMatchObject({
+      memoCount: 1,
+      refresh: { ok: false, fallback: "session_sync_cache", error: { code: "AUTH_EXPIRED" } },
+    });
+    upstream.mockResolvedValueOnce(new Response("", { status: 401 }));
+    expect(await call(await instance(true).connect(), "search_notes", args)).toMatchObject({
+      ok: false,
+      error: { code: "AUTH_EXPIRED" },
+    });
+  } finally {
+    now.mockRestore();
+  }
 });
 
 it("pages one snapshot deterministically and rejects stale cursors before any refresh", async () => {
   const app = instance(false);
   const client = await app.connect();
-  const slugs = Array.from({length:121},(_,i)=>String(i+100));
-  const upstream = vi.fn().mockResolvedValueOnce(page(...slugs.map(row).reverse()))
-    .mockResolvedValueOnce(page()).mockResolvedValueOnce(Response.json({data:row("new")}));
-  vi.stubGlobal("fetch",upstream);
-  const args = {...historyScope,limit:100};
-  const first = await call(client,"list_notes",args);
+  const slugs = Array.from({ length: 121 }, (_, i) => String(i + 100));
+  const upstream = vi
+    .fn()
+    .mockResolvedValueOnce(page(...slugs.map(row).reverse()))
+    .mockResolvedValueOnce(page())
+    .mockResolvedValueOnce(Response.json({ data: row("new") }));
+  vi.stubGlobal("fetch", upstream);
+  const args = { ...historyScope, limit: 100 };
+  const first = await call(client, "list_notes", args);
   expect(first.items).toHaveLength(100);
   const cursor = first.page.nextCursor;
-  const now = vi.spyOn(Date,"now").mockReturnValue(Date.now()+700000);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 700000);
   try {
-    const next = await call(await app.connect(),"list_notes",{...args,cursor});
-    expect(next.page).toEqual({hasMore:false});
-    expect([...first.items,...next.items].map(item=>item.slug)).toEqual(slugs);
-  } finally { now.mockRestore(); }
-  const expired = {ok:false,error:{code:"CURSOR_EXPIRED"}};
-  expect(await call(client,"search_notes",{...args,query:"sample",cursor})).toMatchObject(expired);
-  expect(await call(client,"list_notes",{...args,limit:20,cursor})).toMatchObject(expired);
-  expect(await call(await instance(true).connect(),"list_notes",{...args,cursor})).toMatchObject(expired);
+    const next = await call(await app.connect(), "list_notes", { ...args, cursor });
+    expect(next.page).toEqual({ hasMore: false });
+    expect([...first.items, ...next.items].map((item) => item.slug)).toEqual(slugs);
+  } finally {
+    now.mockRestore();
+  }
+  const expired = { ok: false, error: { code: "CURSOR_EXPIRED" } };
+  expect(await call(client, "search_notes", { ...args, query: "sample", cursor })).toMatchObject(expired);
+  expect(await call(client, "list_notes", { ...args, limit: 20, cursor })).toMatchObject(expired);
+  expect(await call(await instance(true).connect(), "list_notes", { ...args, cursor })).toMatchObject(expired);
   expect(upstream).toHaveBeenCalledOnce();
-  await call(client,"sync_notes");
-  expect(await call(client,"list_notes",{...args,cursor})).toMatchObject(expired);
-  const search = {...args,query:"sample"};
-  const before = await call(client,"search_notes",search);
-  await call(client,"create_note",{content:"sample"});
-  expect(await call(client,"search_notes",{...search,cursor:before.page.nextCursor})).toMatchObject(expired);
+  await call(client, "sync_notes");
+  expect(await call(client, "list_notes", { ...args, cursor })).toMatchObject(expired);
+  const search = { ...args, query: "sample" };
+  const before = await call(client, "search_notes", search);
+  await call(client, "create_note", { content: "sample" });
+  expect(await call(client, "search_notes", { ...search, cursor: before.page.nextCursor })).toMatchObject(expired);
   expect(upstream).toHaveBeenCalledTimes(3);
 });
 
 it("applies hierarchical any/all and exclusion before paging", async () => {
   const client = await instance(true).connect();
-  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(page(...["#workshop","#work/a #x #skip/b","#work/b","#work/c #x","#x"].map(
-    (tags,i)=>({...row(String(i)),content:"sample "+tags})))));
-  const args = {tags:["work","#x"],excludeTags:["skip"],limit:1};
-  const first = await call(client,"list_notes",args);
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        page(
+          ...["#workshop", "#work/a #x #skip/b", "#work/b", "#work/c #x", "#x"].map((tags, i) => ({
+            ...row(String(i)),
+            content: "sample " + tags,
+          })),
+        ),
+      ),
+  );
+  const args = { tags: ["work", "#x"], excludeTags: ["skip"], limit: 1 };
+  const first = await call(client, "list_notes", args);
   expect(first.items[0].slug).toBe("2");
-  expect((await call(client,"list_notes",{...args,tags:["x","work"],cursor:first.page.nextCursor})).items[0].slug).toBe("3");
-  expect((await call(client,"list_notes",{...args,tagMode:"all",cursor:first.page.nextCursor})).error.code).toBe("CURSOR_EXPIRED");
-  expect(await call(client,"search_notes",{...args,tagMode:"all",query:"sample"})).toMatchObject({items:[{slug:"3"}],page:{hasMore:false}});
+  expect(
+    (await call(client, "list_notes", { ...args, tags: ["x", "work"], cursor: first.page.nextCursor })).items[0].slug,
+  ).toBe("3");
+  expect(
+    (await call(client, "list_notes", { ...args, tagMode: "all", cursor: first.page.nextCursor })).error.code,
+  ).toBe("CURSOR_EXPIRED");
+  expect(await call(client, "search_notes", { ...args, tagMode: "all", query: "sample" })).toMatchObject({
+    items: [{ slug: "3" }],
+    page: { hasMore: false },
+  });
 });
 
-it("uses zoned half-open ranges and counts unparseable matches before paging",async () => {
+it("uses zoned half-open ranges and counts unparseable matches before paging", async () => {
   const client = await instance(true).connect();
-  const upstream = vi.fn().mockResolvedValue(page(...[undefined,1704067200,1704067201,1704067202].map(
-    (created_at,i)=>({...row(String(i)),created_at,updated_at:1710000100-i}))));
-  vi.stubGlobal("fetch",upstream);
-  const args = {createdFrom:"2024-01-01T08:00:00+08:00",createdTo:"2024-01-01T00:00:02Z",sortBy:"updatedAt",order:"asc"};
-  expect(await call(client,"list_notes",args)).toMatchObject({items:[{slug:"2"},{slug:"1"}],excludedInvalidTime:1});
-  expect(await call(client,"search_notes",{...args,query:"sample",updatedFrom:"2024-03-09T16:01:39Z"})).toMatchObject({items:[{slug:"1"}]});
-  expect((await call(client,"list_notes",{...args,createdTo:args.createdFrom})).error.code).toBe("BAD_REQUEST");
-  expect((await client.callTool({name:"list_notes",arguments:{createdFrom:"2024-01-01T00:00:00"}})).isError).toBe(true);
+  const upstream = vi
+    .fn()
+    .mockResolvedValue(
+      page(
+        ...[undefined, 1704067200, 1704067201, 1704067202].map((created_at, i) => ({
+          ...row(String(i)),
+          created_at,
+          updated_at: 1710000100 - i,
+        })),
+      ),
+    );
+  vi.stubGlobal("fetch", upstream);
+  const args = {
+    createdFrom: "2024-01-01T08:00:00+08:00",
+    createdTo: "2024-01-01T00:00:02Z",
+    sortBy: "updatedAt",
+    order: "asc",
+  };
+  expect(await call(client, "list_notes", args)).toMatchObject({
+    items: [{ slug: "2" }, { slug: "1" }],
+    excludedInvalidTime: 1,
+  });
+  expect(
+    await call(client, "search_notes", { ...args, query: "sample", updatedFrom: "2024-03-09T16:01:39Z" }),
+  ).toMatchObject({ items: [{ slug: "1" }] });
+  expect((await call(client, "list_notes", { ...args, createdTo: args.createdFrom })).error.code).toBe("BAD_REQUEST");
+  expect(
+    (await client.callTool({ name: "list_notes", arguments: { createdFrom: "2024-01-01T00:00:00" } })).isError,
+  ).toBe(true);
 });
 
-it("returns only source metadata until a caller selects a memo",async () => {
+it("returns only source metadata until a caller selects a memo", async () => {
   const client = await instance(true).connect();
   const upstream = vi.fn().mockResolvedValue(page(row("source")));
-  vi.stubGlobal("fetch",upstream);
-  for (const name of ["list_notes","search_notes"]) {
-    const args = name === "list_notes" ? {} : {query:"sample"};
-    const {items} = await call(client,name,{...args,projection:"metadata"});
-    expect(items).toEqual([{slug:"source",tags:[],url:"https://v.flomoapp.com/mine/?memo_id=source",
-      createdAt:"2024-03-09T16:00:00.000Z",updatedAt:"2024-03-09T16:01:40.000Z"}]);
+  vi.stubGlobal("fetch", upstream);
+  for (const name of ["list_notes", "search_notes"]) {
+    const args = name === "list_notes" ? {} : { query: "sample" };
+    const { items } = await call(client, name, { ...args, projection: "metadata" });
+    expect(items).toEqual([
+      {
+        slug: "source",
+        tags: [],
+        url: "https://v.flomoapp.com/mine/?memo_id=source",
+        createdAt: "2024-03-09T16:00:00.000Z",
+        updatedAt: "2024-03-09T16:01:40.000Z",
+      },
+    ]);
   }
-  expect((await call(client,"get_note",{slug:"source"})).memo.content).toBe("sample");
+  expect((await call(client, "get_note", { slug: "source" })).memo.content).toBe("sample");
   expect(upstream).toHaveBeenCalledOnce();
+});
+
+it("invalidates a legacy library client's cursor when rows change at the same sync time", async () => {
+  const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer synthetic" });
+  const shared = createFlomoClients(config);
+  const legacy = Object.create(shared.readClient);
+  legacy.currentItems = undefined;
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "legacy", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(config, { ...shared, readClient: legacy }).connect(a);
+  await client.connect(b);
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(page(row("a"), row("b")))
+      .mockResolvedValueOnce(Response.json({ data: row("new") })),
+  );
+  const args = { ...historyScope, limit: 1 };
+  const first = await call(client, "list_notes", args);
+  await call(client, "create_note", { content: "sample" });
+  expect(await call(client, "list_notes", { ...args, cursor: first.page.nextCursor })).toMatchObject({
+    error: { code: "CURSOR_EXPIRED" },
+  });
 });

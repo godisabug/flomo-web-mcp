@@ -8,10 +8,10 @@
 | --- | --- | --- |
 | List and search | Omitting caller filters restores all matches | Apply server policy before search, sorting, projection or paging |
 | Status and sync | Cache count includes both records | Return authorized counts and coverage only, or suppress global statistics |
-| Tags and random | Restricted tags and randomly selected memo visible from existing cache | Count and sample only allowed candidates, including after failed refresh |
+| Tags and random | Restricted tags and random memo visible even on failed refresh fallback | Count and sample only allowed candidates, including after failed refresh |
 | Known slug | Direct read returns restricted content | Same response as absent, including HTML, files and URLs |
-| Cursor | A second grant can resume the first grant’s query | Bind to verified subject and policy revision alongside snapshot and query |
-| Revocation, narrowing and unknown identity | Revocation rejects a grant. No separate policy revision exists | Deny missing identity, invalidate outstanding cursors and recheck policy before returning cached or in-flight results |
+| Cursor | A second grant can resume the first grant’s current query. A new snapshot expires the old cursor | Bind to verified subject and policy revision alongside snapshot and query |
+| Revocation, narrowing and unknown identity | Unknown tokens and revoked grants are rejected. No separate policy revision exists | Deny missing identity, invalidate outstanding cursors and recheck policy before returning cached or in-flight results |
 
 The HTTP adapter verifies a grant but passes the same read client to every tool. To proceed, map authenticated grants to durable principals, define explicit local identities for stdio and library hosts, and enforce a single authorized view on every path. Keep raw snapshots internal. Repeat the two-grant cases during refresh, after a policy change and after restart, changing the characterization test to require denial before claiming isolation.
 

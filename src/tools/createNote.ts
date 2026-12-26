@@ -8,7 +8,8 @@ export function registerCreateNoteTool(server: McpServer, writeClient: FlomoWrit
     "create_note",
     {
       title: "Create flomo note",
-      description: "Create a new note in flomo. Confirm the user selected the exact content. Never retry an unknown outcome.",
+      description:
+        "Create a new note in flomo. Confirm the user selected the exact content. Never retry an unknown outcome.",
       inputSchema: {
         content: z.string().min(1).describe("Plain-text memo content. Line breaks become separate paragraphs."),
         tags: z
@@ -24,9 +25,12 @@ export function registerCreateNoteTool(server: McpServer, writeClient: FlomoWrit
       },
     },
     async ({ content, tags }) =>
-      runJsonTool(async () => ({
-        ok: true,
-        memo: toPublicMemo(await writeClient.create({ content, tags })),
-      }), "create"),
+      runJsonTool(
+        async () => ({
+          ok: true,
+          memo: toPublicMemo(await writeClient.create({ content, tags })),
+        }),
+        "create",
+      ),
   );
 }

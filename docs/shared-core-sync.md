@@ -10,7 +10,7 @@ In 0.2.0 the shared behavior changes (timezone-aware date and sync-cursor parsin
 
 ## Shared Core release candidate (#42)
 
-CLI aa99981 and MCP 9decccd agree on short pages (end), page budgets (max_pages), and full pages with a missing or unchanged cursor (PARSER_FAILED). CLI tests passed locally. Keep v0.2.1 as the published baseline until both distributions release the same version. Record the new CLI tag and SHA here at that point. Session scheduling and authorization remain MCP-specific.
+CLI c469b71 (including aa99981) and MCP 9decccd agree on short pages (end), page budgets (max_pages), and full pages with a missing or unchanged cursor (PARSER_FAILED). CLI verification passed locally (139 tests). The CLI resumes a partial disk cache only with explicit `sync --resume` for the same account. MCP resumes its in-memory session automatically. Keep v0.2.1 as the published baseline until both distributions release the same version. Record the new CLI tag and SHA here at that point. Session scheduling and authorization remain MCP-specific.
 
 两端已对齐分页用例。共同发版后用实际 CLI 标签和提交更新基线，会话调度和授权留在 MCP。
 

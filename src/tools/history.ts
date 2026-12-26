@@ -1,10 +1,11 @@
+import type { Memo } from "../models/memo.js";
 import type { FlomoReadClient, SyncNotesStatus } from "../types/flomo.js";
 import { toPublicError } from "../utils/errors.js";
 
 const REFRESH_MAX_AGE_MS = 10 * 60_000;
 
 interface HistoryView {
-  items: readonly import("../models/memo.js").Memo[];
+  items: readonly Memo[];
   refresh:
     | { attempted: false }
     | { attempted: true; ok: true; fallback: null }
@@ -36,6 +37,6 @@ export async function loadHistory(client: FlomoReadClient, force?: boolean, now 
   // Capture both from the committed view before yielding to another sync.
   const status = client.getSyncStatus();
   const snapshot = client.currentItems?.("all_synced_notes");
-  const items = snapshot ?? await client.listSynced();
+  const items = snapshot ?? (await client.listSynced());
   return { items, status, refresh };
 }

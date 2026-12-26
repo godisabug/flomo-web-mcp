@@ -31,8 +31,12 @@ export function selectRandomMemo(
   return { memo: candidates[index] ?? null, filters: normalizedFilters, candidateCount: candidates.length };
 }
 
-export function matchesTags(memo: Memo, filters: { tags: string[]; excludeTags: string[] }, mode: "any" | "all" = "any"): boolean {
-  const matches = (tag: string) => memo.tags.some(value => value === tag || value.startsWith(tag + "/"));
+export function matchesTags(
+  memo: Memo,
+  filters: { tags: string[]; excludeTags: string[] },
+  mode: "any" | "all" = "any",
+): boolean {
+  const matches = (tag: string) => memo.tags.some((value) => value === tag || value.startsWith(tag + "/"));
   if (filters.excludeTags.some(matches)) return false;
   return !filters.tags.length || (mode === "all" ? filters.tags.every(matches) : filters.tags.some(matches));
 }

@@ -72,7 +72,10 @@ export function jsonToolResponse(value: unknown, isError = false): ToolResponse 
   } satisfies CallToolResult;
 }
 
-export async function runJsonTool(action: () => Promise<unknown>, operation: "read" | "create" = "read"): Promise<ToolResponse> {
+export async function runJsonTool(
+  action: () => Promise<unknown>,
+  operation: "read" | "create" = "read",
+): Promise<ToolResponse> {
   try {
     return jsonToolResponse(await action());
   } catch (error) {
@@ -83,7 +86,9 @@ export async function runJsonTool(action: () => Promise<unknown>, operation: "re
         error: {
           ...detail,
           retryable: operation === "read" && ["RATE_LIMITED", "REQUEST_TIMEOUT"].includes(detail.code),
-          ...(operation === "create" ? { outcome: error instanceof WriteNotAppliedError ? "not_applied" : "unknown" } : {}),
+          ...(operation === "create"
+            ? { outcome: error instanceof WriteNotAppliedError ? "not_applied" : "unknown" }
+            : {}),
         },
       },
       true,

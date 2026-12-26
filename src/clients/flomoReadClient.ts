@@ -162,12 +162,10 @@ export function matchingMemos(items: readonly Memo[], query: string): Memo[] {
     return [];
   }
 
-  return items
-    .filter((item) => {
-      const haystack = `${item.content}\n${item.tags.join(" ")}`.toLowerCase();
-      return haystack.includes(normalizedQuery);
-    })
-    ;
+  return items.filter((item) => {
+    const haystack = `${item.content}\n${item.tags.join(" ")}`.toLowerCase();
+    return haystack.includes(normalizedQuery);
+  });
 }
 
 function extractMemoArray(raw: unknown): unknown[] {
@@ -205,7 +203,7 @@ function normalizeLimit(limit: number): number {
   return normalizeBoundedInteger(limit, DEFAULT_LIMIT, MAX_LIMIT);
 }
 
-export function sortMemosByCreatedAtDesc(items: Memo[]): Memo[] {
+function sortMemosByCreatedAtDesc(items: Memo[]): Memo[] {
   return items
     .map((item, index) => ({ item, index, createdAt: timestampToMilliseconds(item.createdAt) }))
     .sort((left, right) => right.createdAt - left.createdAt || left.index - right.index)

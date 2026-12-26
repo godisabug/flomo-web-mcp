@@ -56,15 +56,26 @@ export function createFlomoMcpServer(config: EnvConfig, clients: FlomoClients = 
 
   if (!config.readOnly) registerCreateNoteTool(server, writeClient);
   registerListNotesTool(server, readClient);
-  server.registerTool("get_sync_status", {
-    title: "Local sync status",
-    description: "Inspect the last committed snapshot and running sync without contacting flomo or exposing notes.",
-    inputSchema: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  }, async () => {
-    const { synced, totalCached, complete, syncedAt } = readClient.getSyncStatus();
-    return jsonToolResponse({ ok: true, synced, totalCached, complete, syncedAt, syncing: readClient.isSyncing?.() ?? false });
-  });
+  server.registerTool(
+    "get_sync_status",
+    {
+      title: "Local sync status",
+      description: "Inspect the last committed snapshot and running sync without contacting flomo or exposing notes.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async () => {
+      const { synced, totalCached, complete, syncedAt } = readClient.getSyncStatus();
+      return jsonToolResponse({
+        ok: true,
+        synced,
+        totalCached,
+        complete,
+        syncedAt,
+        syncing: readClient.isSyncing?.() ?? false,
+      });
+    },
+  );
   registerSyncNotesTool(server, readClient);
   registerRandomNoteTool(server, readClient);
   registerSearchNotesTool(server, readClient);
