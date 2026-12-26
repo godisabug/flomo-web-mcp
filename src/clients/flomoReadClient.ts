@@ -24,6 +24,7 @@ const DEFAULT_SYNC_ENDPOINT = "/api/v1/memo/updated/";
 
 export class BearerFlomoReadClient implements FlomoReadClient {
   private cache?: { expiresAt: number; items: Memo[] };
+  private loadingRecent?: Promise<Memo[]>;
   private readonly syncCache: SessionSyncCache;
 
   constructor(
@@ -53,17 +54,26 @@ export class BearerFlomoReadClient implements FlomoReadClient {
       return this.cache.items;
     }
 
+    if (this.loadingRecent) return this.loadingRecent;
+    const pending = this.fetchRecentBatch();
+    this.loadingRecent = pending;
+    try {
+      const items = await pending;
+      // A creation may invalidate this request before its response arrives.
+      if (this.loadingRecent === pending) this.cache = { expiresAt: Date.now() + CACHE_TTL_MS, items };
+      return items;
+    } finally {
+      if (this.loadingRecent === pending) this.loadingRecent = undefined;
+    }
+  }
+
+  private async fetchRecentBatch(): Promise<Memo[]> {
     const endpoint = this.buildReadEndpoint(this.config.readEndpoint ?? DEFAULT_READ_ENDPOINT);
     const raw = await this.httpClient.requestJson<unknown>(endpoint);
     const rawItems = extractMemoArray(raw);
-    const items = rawItems.map((item) =>
+    return rawItems.map((item) =>
       parseMemo(item, this.config.webBaseUrl ?? this.config.baseUrl, this.config.timezone),
     );
-    this.cache = {
-      expiresAt: Date.now() + CACHE_TTL_MS,
-      items,
-    };
-    return items;
   }
 
   syncAll(options: SyncNotesOptions = {}): Promise<SyncNotesResult> {
@@ -96,6 +106,7 @@ export class BearerFlomoReadClient implements FlomoReadClient {
 
   recordCreated(memo: Memo): void {
     this.cache = undefined;
+    this.loadingRecent = undefined;
     this.syncCache.recordCreated(memo);
   }
 

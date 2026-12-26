@@ -417,3 +417,43 @@ it.each(["https://example.org/memo", "https://", "https://user@flomoapp.com/memo
     expect(upstream).not.toHaveBeenCalled();
   },
 );
+
+it("shares concurrent recent reads so both cursors remain usable", async () => {
+  const app = instance(true);
+  const a = await app.connect(),
+    b = await app.connect();
+  let ready!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const upstream = vi.fn(async () => {
+    await gate;
+    return page(row("a"), row("b"));
+  });
+  vi.stubGlobal("fetch", upstream);
+  const list = call(a, "list_notes", { limit: 1 });
+  const search = call(b, "search_notes", { query: "sample", limit: 1 });
+  await vi.waitFor(() => expect(upstream).toHaveBeenCalled());
+  ready();
+  const [first, second] = await Promise.all([list, search]);
+  expect(upstream).toHaveBeenCalledOnce();
+  expect((await call(a, "list_notes", { limit: 1, cursor: first.page.nextCursor })).items[0].slug).toBe("b");
+  expect(
+    (await call(b, "search_notes", { query: "sample", limit: 1, cursor: second.page.nextCursor })).items[0].slug,
+  ).toBe("b");
+});
+
+it("reports invalid local headers as not applied without exposing their value", async () => {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "invalid-header", version: "1" });
+  clients.push(client);
+  const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer invalid\nexample" });
+  await createFlomoMcpServer(config).connect(a);
+  await client.connect(b);
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+  const result = await call(client, "create_note", { content: "sample" });
+  expect(result.error).toMatchObject({ code: "REMOTE_CHANGED", outcome: "not_applied", retryable: false });
+  expect(JSON.stringify(result)).not.toContain("invalid");
+  expect(upstream).not.toHaveBeenCalled();
+});

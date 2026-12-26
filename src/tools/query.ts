@@ -93,7 +93,7 @@ function fingerprint(items: readonly Memo[]) {
 
 async function readPageSource(client: FlomoReadClient, conditions: Conditions, cursor?: string) {
   const { scope } = conditions;
-  const key = JSON.stringify(conditions);
+  const key = createHash("sha256").update(JSON.stringify(conditions)).digest("hex");
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
   let offset = 0;

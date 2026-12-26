@@ -14,6 +14,14 @@ export class FlomoHttpClient {
 
   async requestJson<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
     const url = this.toUrl(endpoint);
+    let headers: Headers;
+    try {
+      headers = this.buildHeaders(init.headers);
+    } catch (error) {
+      if (error instanceof FlomoAuthError) throw error;
+      // Header validation failures can quote credentials. Never propagate the raw message.
+      throw new WriteNotAppliedError("REMOTE_CHANGED", "flomo 请求失败，网络请求未完成。");
+    }
     const abort = this.buildAbortSignal(init.signal);
     let response: Response;
     let text: string;
@@ -21,7 +29,7 @@ export class FlomoHttpClient {
     try {
       response = await fetch(url, {
         ...init,
-        headers: this.buildHeaders(init.headers),
+        headers,
         signal: abort.signal,
       });
       text = await response.text();
