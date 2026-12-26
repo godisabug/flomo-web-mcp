@@ -23,3 +23,9 @@ it("creates private read-only connector settings once without logging credential
     expect(res.stdout+res.stderr).not.toContain(settings[name]);
   expect(run("https://example.org").status).not.toBe(0);
 });
+
+it("derives the Render endpoint without overriding an explicit public URL", () => {
+  const env = {RENDER_EXTERNAL_URL:"https://demo.onrender.com",OAUTH_CLIENT_ID:"app",OAUTH_CLIENT_SECRET:"x".repeat(40)};
+  expect(loadConnectorConfig(env).mcpUrl.href).toBe("https://demo.onrender.com/mcp");
+  expect(loadConnectorConfig({...env,PUBLIC_URL:"https://custom.example"}).mcpUrl.href).toBe("https://custom.example/mcp");
+});

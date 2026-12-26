@@ -19,7 +19,7 @@ const MIN_SECRET_LENGTH = 32;
 const MIN_APPROVAL_PASSWORD_LENGTH = 12;
 
 export function loadConnectorConfig(env: NodeJS.ProcessEnv = process.env): ConnectorConfig {
-  const publicUrl = parsePublicUrl(required(env, "PUBLIC_URL"));
+  const publicUrl = parsePublicUrl(env.PUBLIC_URL?.trim() || env.RENDER_EXTERNAL_URL?.trim() || required(env, "PUBLIC_URL"));
   const oauthClientId = required(env, "OAUTH_CLIENT_ID");
   const oauthClientSecret = required(env, "OAUTH_CLIENT_SECRET");
   if (oauthClientSecret.length < MIN_SECRET_LENGTH) {
