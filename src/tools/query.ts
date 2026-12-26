@@ -2,7 +2,7 @@ import { matchesTags } from "../randomMemo.js";
 import { normalizeTags } from "../parsers/tagParser.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { matchingMemos } from "../clients/flomoReadClient.js";
+import { CACHE_TTL_MS, matchingMemos } from "../clients/flomoReadClient.js";
 import type { Memo } from "../models/memo.js";
 import type { FlomoReadClient, SyncNotesStatus } from "../types/flomo.js";
 import { parseDateTimeInTimeZone } from "../utils/time.js";
@@ -49,6 +49,7 @@ interface Continuation {
   identity?: WeakRef<readonly Memo[]>;
   revision: string;
   generation?: number;
+  expiresAt?: number;
   refresh?: Awaited<ReturnType<typeof loadHistory>>["refresh"];
   status: SyncNotesStatus;
 }
@@ -114,6 +115,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   if (cursor !== undefined) {
     const entry = pages.get(cursor);
     if (!entry || entry.key !== key || entry.generation !== generation) expired();
+    if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) expired();
     if (scope === "all_synced_notes" && !sameHistory(entry.status, status)) expired();
     if (entry.identity) {
       const current = client.currentItems?.(scope);
@@ -148,6 +150,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       offset,
       identity,
       generation,
+      expiresAt: scope === "recent_notes" ? (prior?.expiresAt ?? Date.now() + CACHE_TTL_MS) : undefined,
       revision: prior?.revision ?? fingerprint(items),
       refresh,
       status: prior?.status ?? status,
@@ -217,6 +220,7 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
     conditions,
     args.cursor,
   );
+  if (prior?.expiresAt !== undefined && Date.now() >= prior.expiresAt) expired();
   // Check the version after the final await. Selection and slicing must run in this same turn.
   if (
     client.supportsSnapshotQueries?.(scope) !== true ||

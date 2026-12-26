@@ -948,3 +948,47 @@ it("marks rate-limited history refreshes retryable on cache fallback", async () 
     refresh: { error: { code: "RATE_LIMITED", retryable: true } },
   });
 });
+
+it("expires a recent cursor before rereading from a host without snapshot identity", async () => {
+  const app = instance(true);
+  app.readClient.currentItems = undefined;
+  const client = await app.connect();
+  const upstream = vi.fn().mockImplementation(() => page(row("a"), row("b")));
+  vi.stubGlobal("fetch", upstream);
+  const first = await call(client, "list_notes", { limit: 1 });
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 46000);
+  try {
+    expect(await call(client, "list_notes", { limit: 1, cursor: first.page.nextCursor })).toMatchObject({
+      error: { code: "CURSOR_EXPIRED" },
+    });
+    expect(upstream).toHaveBeenCalledOnce();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("accepts Date.toString output for sync positions", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        page({ ...row("js"), updated_at: "Mon Jan 01 2024 08:00:00 GMT+0800 (China Standard Time)" }),
+      )
+      .mockResolvedValueOnce(page()),
+  );
+  expect(await call(client, "sync_notes", { pageSize: 1 })).toMatchObject({ complete: true });
+});
+
+it("preserves authentication errors if local storage is also unavailable", async () => {
+  const app = instance(true);
+  app.readClient.getSyncStatus = () => ({ synced: true, totalCached: 1, complete: true });
+  app.readClient.listSynced = async () => {
+    throw new Error("storage unavailable");
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("", { status: 401 })));
+  expect(await call(await app.connect(), "random_note", { refresh: true })).toMatchObject({
+    error: { code: "AUTH_EXPIRED" },
+  });
+});

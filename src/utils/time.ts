@@ -7,6 +7,10 @@ export function parseDateTimeInTimeZone(value: string, timezone: string): number
   // Date.UTC and Date.parse silently roll invalid calendar fields into the next month.
   const text = value
     .trim()
+    .replace(
+      /^([A-Za-z]{3}) ([A-Za-z]{3}) (\d{2}) (\d{4}) (\d{2}:\d{2}:\d{2}) GMT([+-]\d{4})(?: \([^()]*\))?$/,
+      "$1, $3 $2 $4 $5 $6",
+    )
     .replace(/^(\d{4}-\d{2}-\d{2}[ T][\d:.]+) (?:GMT|UTC)$/i, "$1Z")
     .replace(/ (?=[+-]\d{2}:?\d{2}$)/, "");
   const fields = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(

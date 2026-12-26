@@ -15,7 +15,7 @@ import { FlomoRequestError } from "../utils/errors.js";
 import { appendQueryString, buildFlomoWebQuery, getFlomoTz } from "./flomoWeb.js";
 import type { FlomoHttpClient } from "./http.js";
 
-const CACHE_TTL_MS = 45_000;
+export const CACHE_TTL_MS = 45_000;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 const DEFAULT_READ_ENDPOINT = "/api/v1/memo/latest_updated_desc";

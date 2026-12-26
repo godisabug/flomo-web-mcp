@@ -45,6 +45,7 @@ export async function loadHistory(
   client: FlomoReadClient,
   { force, now = Date.now(), read }: HistoryOptions = {},
 ): Promise<HistoryView> {
+  let refreshError: unknown;
   let refresh: HistoryView["refresh"] = { attempted: false };
   // Legacy hosts own refresh policy for their search and single-note methods.
   const hostLookup = read && client.supportsSnapshotQueries?.("all_synced_notes") !== true;
@@ -54,9 +55,22 @@ export async function loadHistory(
       refresh = { attempted: true, ok: true, fallback: null };
     } catch (error) {
       if (!client.getSyncStatus().synced) throw error;
+      refreshError = error;
       refresh = { attempted: true, ok: false, fallback: "session_sync_cache", error: toReadError(error) };
     }
   }
+  try {
+    return await readHistory(client, read, refresh);
+  } catch (error) {
+    throw refreshError ?? error;
+  }
+}
+
+async function readHistory(
+  client: FlomoReadClient,
+  read: HistoryOptions["read"],
+  refresh: HistoryView["refresh"],
+): Promise<HistoryView> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const status = { ...client.getSyncStatus() };
     if (status.nextCursor) status.nextCursor = { ...status.nextCursor };
