@@ -10,6 +10,8 @@ import { GrantStore } from "./grants.js";
 /** The one redirect URI that claude.ai, Claude Desktop, Claude mobile and Claude Duet use. */
 export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 
+const CHATGPT_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect";
+
 /** The one scope this server has: full use of the flomo tools. */
 export const FLOMO_SCOPE = "flomo";
 
@@ -30,6 +32,7 @@ const FAILED_APPROVAL_WINDOW_MS = 15 * 60 * 1000;
 const MAX_TRACKED_IPS = 1000;
 
 export interface OAuthProviderOptions {
+  chatGPT?: boolean;
   clientId: string;
   clientSecret: string;
   /**
@@ -99,6 +102,7 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
    */
   private readonly codeKey = randomBytes(32);
   private readonly clientId: string;
+  private readonly chatGPT: boolean;
   private readonly audience: string;
   private readonly grants: GrantStore;
   private readonly approvalPasswordHash?: Buffer;
@@ -106,7 +110,8 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   /** Times of recent wrong passwords, per client IP, oldest IP first. */
   private readonly failedApprovals = new Map<string, number[]>();
 
-  constructor({ clientId, clientSecret, resource, stateFile, approvalPassword, now = Date.now }: OAuthProviderOptions) {
+  constructor({ chatGPT = false, clientId, clientSecret, resource, stateFile, approvalPassword, now = Date.now }: OAuthProviderOptions) {
+    this.chatGPT = chatGPT;
     this.clientId = clientId;
     this.audience = resource.href;
     this.now = now;
@@ -231,18 +236,15 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     }
   }
 
-  /**
-   * Registers a client for Claude. Only Claude's callback URL is accepted, and the client is
-   * always public: PKCE protects the code, and the approval password protects sign-in.
-   */
   private registerClient(metadata: Omit<OAuthClientInformationFull, "client_id" | "client_id_issued_at">): OAuthClientInformationFull {
-    const redirectUris = metadata.redirect_uris.map(String);
-    if (redirectUris.length === 0 || redirectUris.some((uri) => uri !== CLAUDE_REDIRECT_URI)) {
-      throw new InvalidClientMetadataError(`Only ${CLAUDE_REDIRECT_URI} is accepted as a redirect URI.`);
+    const [callback] = metadata.redirect_uris.map(String);
+    if (metadata.redirect_uris.length !== 1 ||
+        !(callback === CLAUDE_REDIRECT_URI || (this.chatGPT && callback === CHATGPT_CALLBACK))) {
+      throw new InvalidClientMetadataError("Expected exactly one enabled callback.");
     }
     const issuedAt = Math.floor(this.now() / 1000);
-    const body = Buffer.from(JSON.stringify({ iat: issuedAt, n: randomBytes(8).toString("base64url") })).toString("base64url");
-    return this.describeRegisteredClient(`${REGISTERED_CLIENT_PREFIX}${body}.${this.sign(`client\0${body}`)}`, issuedAt, metadata.client_name);
+    const body = Buffer.from(JSON.stringify({ iat: issuedAt, callback, n: randomBytes(8).toString("base64url") })).toString("base64url");
+    return this.describeRegisteredClient(`${REGISTERED_CLIENT_PREFIX}${body}.${this.sign(`client\0${body}`)}`, issuedAt, callback, metadata.client_name);
   }
 
   private registeredClient(id: string): OAuthClientInformationFull | undefined {
@@ -253,20 +255,23 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     if (!body || !signature || extra !== undefined || !safeEqual(signature, this.sign(`client\0${body}`))) {
       return undefined;
     }
-    let issuedAt: unknown;
     try {
-      issuedAt = (JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { iat?: unknown }).iat;
+      // Existing registrations predate the callback field and belong to Claude.
+      const { iat, callback = CLAUDE_REDIRECT_URI } = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+      if (typeof iat !== "number" || !(callback === CLAUDE_REDIRECT_URI || (this.chatGPT && callback === CHATGPT_CALLBACK))) {
+        return undefined;
+      }
+      return this.describeRegisteredClient(id, iat, callback);
     } catch {
       return undefined;
     }
-    return typeof issuedAt === "number" ? this.describeRegisteredClient(id, issuedAt) : undefined;
   }
 
-  private describeRegisteredClient(id: string, issuedAt: number, name?: string): OAuthClientInformationFull {
+  private describeRegisteredClient(id: string, issuedAt: number, callback: string, name?: string): OAuthClientInformationFull {
     return {
       client_id: id,
       client_id_issued_at: issuedAt,
-      redirect_uris: [CLAUDE_REDIRECT_URI],
+      redirect_uris: [callback],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -284,7 +289,7 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     const fields = (req.method === "POST" ? req.body : req.query) as Record<string, unknown>;
     res.set({
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai; frame-ancestors 'none'",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai https://chatgpt.com; frame-ancestors 'none'",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
     });
@@ -480,7 +485,7 @@ function approvalPage(fields: Record<string, unknown>, error?: string): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>授权 Claude 访问 flomo</title>
+  <title>授权 ${fields.redirect_uri === CHATGPT_CALLBACK ? "ChatGPT" : "Claude"} 访问 flomo</title>
   <style>
     body { font: 16px/1.5 -apple-system, system-ui, sans-serif; margin: 0; padding: 24px; color: #222; }
     main { max-width: 360px; margin: 10vh auto; }
@@ -492,8 +497,8 @@ function approvalPage(fields: Record<string, unknown>, error?: string): string {
 </head>
 <body>
   <main>
-    <h1>授权 Claude 访问 flomo</h1>
-    <p class="hint">授权后会回到 claude.ai。只有知道连接密码的人才能完成授权。</p>
+    <h1>授权 ${fields.redirect_uri === CHATGPT_CALLBACK ? "ChatGPT" : "Claude"} 访问 flomo</h1>
+    <p class="hint">请确认这是你发起的连接。只有知道连接密码的人才能完成授权。</p>
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     <form method="post" action="/authorize">
       ${hidden}

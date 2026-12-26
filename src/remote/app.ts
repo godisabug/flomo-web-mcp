@@ -19,6 +19,7 @@ export interface AppOptions {
 export function createApp({ connector, flomo, clients, now }: AppOptions): express.Express {
   const provider = new SingleClientOAuthProvider({
     clientId: connector.oauthClientId,
+    chatGPT: connector.chatGPT,
     clientSecret: connector.oauthClientSecret,
     resource: connector.mcpUrl,
     stateFile: connector.stateFile,

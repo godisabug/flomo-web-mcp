@@ -37,3 +37,11 @@ Select New Blueprint with the revision containing render.yaml. Check the [curren
 Check the exact callback above. A client can post its token and client authentication to /revoke to end that sign-in. Preserve state, origin and secret across rebuilds. OAuth refresh cannot renew an expired Web session. Replace the Web credentials on AUTH_EXPIRED.
 
 2026-12-26 · Loopback SDK with synthetic data only. 公网 HTTPS、Claude 真机、套餐和耗时待验证 / Public HTTPS, device, plan and timing pending. Verify discovery, fixture read, refresh across restart, revocation and reconnection separately.
+
+## ChatGPT (experimental)
+
+仅在 App 允许自定义 MCP 并使用下列精确回调时，设置 OAUTH_CHATGPT=true 和连接密码，重启后在同一地址分别授权。动态注册将每个客户端绑定到一个回调。撤销单次登录不会撤销其他登录。两个 App 仍共享笔记范围。停用时先撤销，再关闭开关。
+
+Enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offering custom MCP with the exact callback https://chatgpt.com/connector_platform_oauth_redirect . Restart and authorize each App separately on the same endpoint. Revoking one grant leaves other logins active. Both see the same notes. Revoke before disabling.
+
+2026-12-26 · 仅验证模拟客户端，真实 App 的注册方式、回调、套餐、设备、耗时和重连待验证。SDK clients only. Live registration, callback, plan, device, timing and reconnection remain unverified. Check account fees and data flow above before connecting.

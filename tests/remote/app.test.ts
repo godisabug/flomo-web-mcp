@@ -570,13 +570,13 @@ describe("config", () => {
   });
 });
 
-async function register(): Promise<{ client_id: string; client_secret?: string; token_endpoint_auth_method: string; redirect_uris: string[] }> {
+async function register(callback = CLAUDE_REDIRECT_URI): Promise<{ client_id: string; client_secret?: string; token_endpoint_auth_method: string; redirect_uris: string[] }> {
   const res = await fetch(`${base}/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_name: "Claude",
-      redirect_uris: [CLAUDE_REDIRECT_URI],
+      redirect_uris: [callback],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "client_secret_post",
@@ -586,7 +586,7 @@ async function register(): Promise<{ client_id: string; client_secret?: string; 
   return (await res.json()) as Awaited<ReturnType<typeof register>>;
 }
 
-function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}): Promise<Response> {
+function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}, callback = CLAUDE_REDIRECT_URI): Promise<Response> {
   return fetch(`${base}/authorize`, {
     method: "POST",
     redirect: "manual",
@@ -594,7 +594,7 @@ function approve(clientId: string, challenge: string, password: string, headers:
     body: new URLSearchParams({
       response_type: "code",
       client_id: clientId,
-      redirect_uri: CLAUDE_REDIRECT_URI,
+      redirect_uri: callback,
       code_challenge: challenge,
       code_challenge_method: "S256",
       state: "state-123",
@@ -715,4 +715,32 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
     expect((await callMcp(next.access_token)).status).toBe(401);
     expect((await callMcp((await signIn()).access_token)).status).toBe(200);
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async () => {
+  const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+  await restartReadOnly({OAUTH_APPROVAL_PASSWORD:APPROVAL_PASSWORD,OAUTH_CHATGPT:"true"});
+  const claude = await register();
+  const chat = await register(callback);
+  const {challenge,verifier} = pkce();
+  expect((await approve(chat.client_id,challenge,APPROVAL_PASSWORD)).status).toBe(400);
+  const response = await approve(chat.client_id,challenge,APPROVAL_PASSWORD,{},callback);
+  expect(response.status).toBe(302);
+  const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+  const post = (path:string, client_id:string, args:Record<string,string>) =>
+    fetch(base+path,{method:"POST",body:new URLSearchParams({client_id,...args})});
+  const exchange = {grant_type:"authorization_code",code,code_verifier:verifier,redirect_uri:callback};
+  expect((await post("/token",claude.client_id,exchange)).status).toBe(400);
+  const result = await post("/token",chat.client_id,exchange);
+  expect(result.status).toBe(200);
+  const {access_token,refresh_token} = await result.json() as {access_token:string;refresh_token:string};
+  const renew = {grant_type:"refresh_token",refresh_token};
+  expect((await post("/token",claude.client_id,renew)).status).toBe(400);
+  expect((await post("/token",chat.client_id,renew)).status).toBe(200);
+  await post("/revoke",claude.client_id,{token:access_token});
+  expect((await callMcp(access_token)).status).toBe(200);
+  const other = await signIn();
+  await post("/revoke",chat.client_id,{token:access_token});
+  expect((await callMcp(access_token)).status).toBe(401);
+  expect((await callMcp(other.access_token)).status).toBe(200);
 });
