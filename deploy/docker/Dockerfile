@@ -1,7 +1,7 @@
 # Remote MCP server image. Build from the repository root:
 #   docker build -f deploy/docker/Dockerfile .
 # compose.yaml in this folder does that for you.
-FROM node:22-alpine AS build
+FROM node:22.22.0-alpine3.23 AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
 COPY scripts ./scripts
@@ -9,7 +9,7 @@ RUN npm ci --no-audit --no-fund
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-alpine
+FROM node:22.22.0-alpine3.23
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app/package.json ./

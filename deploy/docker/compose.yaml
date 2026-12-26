@@ -10,7 +10,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
-    image: flomo-web-mcp-remote:local
+    image: flomo-web-mcp-remote:0.2.3-read-first.1
     restart: unless-stopped
     env_file: .env
     environment:
@@ -37,7 +37,7 @@ services:
       - no-new-privileges:true
 
   gateway:
-    image: flomo-web-mcp-remote:local
+    image: flomo-web-mcp-remote:0.2.3-read-first.1
     pull_policy: never
     restart: unless-stopped
     command: ["node", "dist/remote/gateway.js"]
