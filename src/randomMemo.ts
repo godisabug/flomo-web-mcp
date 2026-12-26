@@ -15,7 +15,7 @@ export interface RandomMemoSelection {
 export type RandomSource = () => number;
 
 export function selectRandomMemo(
-  items: Memo[],
+  items: readonly Memo[],
   filters: RandomMemoFilters = {},
   rng: RandomSource = Math.random,
 ): RandomMemoSelection {

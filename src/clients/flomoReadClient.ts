@@ -5,6 +5,7 @@ import { SessionSyncCache, type SyncPage } from "../sync/sessionSyncCache.js";
 import type {
   FlomoReadClient,
   MemoPageCursor,
+  NotesScopeSource,
   SyncNotesOptions,
   SyncNotesResult,
   SyncNotesStatus,
@@ -79,6 +80,10 @@ export class BearerFlomoReadClient implements FlomoReadClient {
 
   async getSyncedBySlug(slug: string): Promise<Memo | null> {
     return this.requireSyncedItems().find((item) => item.slug === slug) ?? null;
+  }
+
+  currentItems(scope: NotesScopeSource): readonly Memo[] | undefined {
+    return scope === "recent_notes" ? this.cache?.items : this.syncCache.snapshot()?.items;
   }
 
   isSyncing(): boolean {

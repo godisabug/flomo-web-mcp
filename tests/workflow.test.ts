@@ -119,3 +119,34 @@ it("keeps recent reads fast and refreshes stale history with an explicit fallbac
     expect(await call(await instance(true).connect(),"search_notes",args)).toMatchObject({ok:false,error:{code:"AUTH_EXPIRED"}});
   } finally { now.mockRestore(); }
 });
+
+it("pages one snapshot deterministically and rejects stale cursors before any refresh", async () => {
+  const app = instance(false);
+  const client = await app.connect();
+  const slugs = Array.from({length:121},(_,i)=>String(i+100));
+  const upstream = vi.fn().mockResolvedValueOnce(page(...slugs.map(row).reverse()))
+    .mockResolvedValueOnce(page()).mockResolvedValueOnce(Response.json({data:row("new")}));
+  vi.stubGlobal("fetch",upstream);
+  const args = {...historyScope,limit:100};
+  const first = await call(client,"list_notes",args);
+  expect(first.items).toHaveLength(100);
+  const cursor = first.page.nextCursor;
+  const now = vi.spyOn(Date,"now").mockReturnValue(Date.now()+700000);
+  try {
+    const next = await call(await app.connect(),"list_notes",{...args,cursor});
+    expect(next.page).toEqual({hasMore:false});
+    expect([...first.items,...next.items].map(item=>item.slug)).toEqual(slugs);
+  } finally { now.mockRestore(); }
+  const expired = {ok:false,error:{code:"CURSOR_EXPIRED"}};
+  expect(await call(client,"search_notes",{...args,query:"sample",cursor})).toMatchObject(expired);
+  expect(await call(client,"list_notes",{...args,limit:20,cursor})).toMatchObject(expired);
+  expect(await call(await instance(true).connect(),"list_notes",{...args,cursor})).toMatchObject(expired);
+  expect(upstream).toHaveBeenCalledOnce();
+  await call(client,"sync_notes");
+  expect(await call(client,"list_notes",{...args,cursor})).toMatchObject(expired);
+  const search = {...args,query:"sample"};
+  const before = await call(client,"search_notes",search);
+  await call(client,"create_note",{content:"sample"});
+  expect(await call(client,"search_notes",{...search,cursor:before.page.nextCursor})).toMatchObject(expired);
+  expect(upstream).toHaveBeenCalledTimes(3);
+});

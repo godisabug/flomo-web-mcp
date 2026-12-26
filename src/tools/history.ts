@@ -4,7 +4,7 @@ import { toPublicError } from "../utils/errors.js";
 const REFRESH_MAX_AGE_MS = 10 * 60_000;
 
 interface HistoryView {
-  items: Awaited<ReturnType<FlomoReadClient["listSynced"]>>;
+  items: readonly import("../models/memo.js").Memo[];
   refresh:
     | { attempted: false }
     | { attempted: true; ok: true; fallback: null }
@@ -35,6 +35,7 @@ export async function loadHistory(client: FlomoReadClient, force?: boolean, now 
   }
   // Capture both from the committed view before yielding to another sync.
   const status = client.getSyncStatus();
-  const items = await client.listSynced();
+  const snapshot = client.currentItems?.("all_synced_notes");
+  const items = snapshot ?? await client.listSynced();
   return { items, status, refresh };
 }

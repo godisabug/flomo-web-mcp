@@ -11,3 +11,7 @@ get_sync_status is local. syncing reports work in progress while the other field
 历史查询指定 scope 为 all_synced_notes。首次或超过十分钟时有界同步，部分结果用 sync_notes 继续。refresh.fallback 表示正在使用旧快照，无快照则报错。AUTH_EXPIRED 时更新 Web 凭据。
 
 Set scope to all_synced_notes for history. Missing or older-than-ten-minute snapshots trigger a bounded sync. Resume partial coverage with sync_notes. A refresh.fallback marks stale results. Without a snapshot the call fails. Update Web credentials on AUTH_EXPIRED.
+
+列表和搜索默认 20 条，最多 100。原样保留工具、范围和参数，将 page.nextCursor 放进 cursor。它与同步位置不同。快照更新、创建回填、重启、条件变化或游标被淘汰时，CURSOR_EXPIRED 要求从头重查。近期续页沿用原批次。
+
+List and search default to 20 results, maximum 100. Pass page.nextCursor as cursor with the same tool and parameters. This never advances sync. Restart the query on CURSOR_EXPIRED after snapshot replacement, local creation, restart, parameter changes or eviction (256 outstanding cursors per read client). Recent pagination stays on one batch. Custom library clients should expose currentItems with stable array identity until replacement for reliable invalidation.

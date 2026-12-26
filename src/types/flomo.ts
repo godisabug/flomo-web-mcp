@@ -41,6 +41,8 @@ export interface SyncNotesStatus {
 }
 
 export interface FlomoReadClient {
+  /** Same array identity until this snapshot is replaced, including on local creation. */
+  currentItems?(scope: NotesScopeSource): readonly Memo[] | undefined;
   list(limit?: number): Promise<Memo[]>;
   search(query: string, limit?: number): Promise<Memo[]>;
   getBySlug(slug: string): Promise<Memo | null>;

@@ -40,7 +40,7 @@ export function registerListTagsTool(server: McpServer, readClient: FlomoReadCli
   );
 }
 
-function countTags(memos: Memo[]): Array<{ tag: string; count: number }> {
+function countTags(memos: readonly Memo[]): Array<{ tag: string; count: number }> {
   const counts = new Map<string, number>();
   for (const memo of memos) {
     for (const tag of memo.tags) {

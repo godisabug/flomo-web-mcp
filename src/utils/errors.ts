@@ -1,6 +1,7 @@
 export type FlomoErrorCode =
   | "AUTH_EXPIRED"
   | "BAD_REQUEST"
+  | "CURSOR_EXPIRED"
   | "SIGN_INVALID"
   | "PARSER_FAILED"
   | "RATE_LIMITED"
