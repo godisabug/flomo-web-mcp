@@ -45,7 +45,7 @@ export async function loadHistory(
   }
   for (let attempt = 0; attempt < 2; attempt++) {
     const status = { ...client.getSyncStatus() };
-    const snapshot = read ? undefined : client.currentItems?.("all_synced_notes");
+    const snapshot = client.currentItems?.("all_synced_notes");
     if (snapshot) return { items: snapshot, status, refresh };
     const items = await (read ? read() : client.listSynced());
     const after = client.getSyncStatus();

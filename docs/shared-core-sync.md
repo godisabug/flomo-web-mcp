@@ -35,3 +35,7 @@ The two repositories share flomo-facing behavior while retaining different Distr
 Do not port CLI-only command parsing, human formatters, stdin handling, persisted User Configuration, or the persistent Memo Cache into MCP. MCP credentials remain host-provided and its synchronized snapshot remains scoped to the current server session.
 
 Shared Core releases converge on the same version across the CLI and MCP packages. Adapter-only releases may advance independently until the next shared release reunifies their version numbers.
+
+### Follow-up before a shared release
+
+MCP now normalizes numeric strings for epoch seconds and milliseconds in memo dates. Full sync pages must not revisit an earlier (updated time, slug) pair, including when a partial walk resumes. A short page ends the walk. The existing overlap fixtures traverse 300, 200, 100, so the adapter does not infer a cursor cycle from a decreasing timestamp alone. Confirm ordering against upstream before imposing a direction. Port the date and cycle cases to CLI before advancing the tagged baseline.

@@ -33,6 +33,7 @@ interface CommittedSync {
   syncedAt: string;
   /** Cursor of the last memo received; the next sync continues after it. */
   resumeCursor?: MemoPageCursor;
+  visited?: ReadonlySet<string>;
 }
 
 /**
@@ -134,6 +135,8 @@ export class SessionSyncCache {
     let removed = 0;
     let resumeCursor = previous?.resumeCursor;
     let cursor: MemoPageCursor = resumeCursor ?? { latestUpdatedAt: 0, latestSlug: "" };
+    const visited = new Set(previous?.visited);
+    visited.add(cursorKey(cursor));
     let complete = false;
     let pages = 0;
 
@@ -157,7 +160,7 @@ export class SessionSyncCache {
       if (page.nextCursor) {
         resumeCursor = page.nextCursor;
       }
-      // flomo pages by updated time ascending, so a page shorter than requested is the last one.
+      // A short page terminates the walk, even when the final row has no cursor.
       if (page.rawCount < pageSize) {
         complete = true;
         break;
@@ -168,11 +171,12 @@ export class SessionSyncCache {
       if (!page.nextCursor) {
         throw new FlomoParseError("flomo 同步分页缺少续读位置，内部接口可能已经变化。");
       }
-      if (isSameCursor(page.nextCursor, cursor)) {
+      if (visited.has(cursorKey(page.nextCursor))) {
         throw new FlomoParseError("flomo 同步分页的续读位置没有前进，内部接口可能已经变化。");
       }
 
       cursor = page.nextCursor;
+      visited.add(cursorKey(cursor));
     }
 
     const syncedAt = this.now().toISOString();
@@ -182,7 +186,7 @@ export class SessionSyncCache {
         items = withCreated(items, memo);
       }
     }
-    this.committed = { complete, items, syncedAt, resumeCursor };
+    this.committed = { complete, items, syncedAt, resumeCursor, visited: complete ? undefined : visited };
     const nextCursor = complete ? undefined : resumeCursor;
 
     return {
@@ -199,8 +203,8 @@ export class SessionSyncCache {
   }
 }
 
-function isSameCursor(left: MemoPageCursor, right: MemoPageCursor): boolean {
-  return left.latestUpdatedAt === right.latestUpdatedAt && left.latestSlug === right.latestSlug;
+function cursorKey(cursor: MemoPageCursor): string {
+  return JSON.stringify([cursor.latestUpdatedAt, cursor.latestSlug]);
 }
 
 function withCreated(items: readonly Memo[], memo: Memo): readonly Memo[] {

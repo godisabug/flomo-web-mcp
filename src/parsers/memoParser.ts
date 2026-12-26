@@ -156,13 +156,15 @@ function normalizeMemoFile(value: unknown, sourceKey: string): MemoFile | undefi
 }
 
 function normalizeDate(value: unknown, timezone: string): string | undefined {
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) value = Number(value);
   if (typeof value === "string" && value.trim()) {
     const parsed = parseDateTimeInTimeZone(value, timezone);
     return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     const milliseconds = value < 1_000_000_000_000 ? value * 1000 : value;
-    return new Date(milliseconds).toISOString();
+    const date = new Date(milliseconds);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
   }
   return undefined;
 }

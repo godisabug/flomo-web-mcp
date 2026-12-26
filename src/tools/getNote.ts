@@ -33,7 +33,7 @@ export function registerGetNoteTool(server: McpServer, readClient: FlomoReadClie
             return memo ? [memo] : [];
           };
           const { items, status, refresh } = await loadHistory(readClient, {
-            read: readClient.currentItems ? undefined : lookup,
+            read: lookup,
           });
           const memo = items.find((item) => item.slug === slug) ?? null;
           return {

@@ -457,3 +457,65 @@ it("reports invalid local headers as not applied without exposing their value", 
   expect(JSON.stringify(result)).not.toContain("invalid");
   expect(upstream).not.toHaveBeenCalled();
 });
+
+it("filters numeric timestamps in seconds and milliseconds using the same units as sync", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      page({
+        ...row("unix"),
+        created_at: "1710000000001",
+        updated_at: "1710000100",
+      }),
+    ),
+  );
+  expect(await call(client, "list_notes", { ...historyScope, updatedFrom: "2024-03-09T16:01:40Z" })).toMatchObject({
+    items: [{ slug: "unix", createdAt: "2024-03-09T16:00:00.001Z", updatedAt: "2024-03-09T16:01:40.000Z" }],
+  });
+});
+
+it("uses the custom history lookup when only recent items have a snapshot", async () => {
+  const config = loadEnv({});
+  const shared = createFlomoClients(config);
+  const readClient = Object.assign(shared.readClient, {
+    currentItems: (scope: string) => (scope === "recent_notes" ? [] : undefined),
+    getSyncStatus: () => ({ synced: true, complete: true, totalCached: 1, syncedAt: new Date().toISOString() }),
+    listSynced: async () => [],
+    getSyncedBySlug: async (slug: string) => ({
+      slug,
+      html: "<p>source</p>",
+      content: "source",
+      tags: [],
+      url: "",
+      createdAt: "",
+      updatedAt: "",
+    }),
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "detail", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(config, { ...shared, readClient }).connect(a);
+  await client.connect(b);
+  expect(await call(client, "get_note", { ...historyScope, slug: "detail", includeHtml: true })).toMatchObject({
+    memo: { html: "<p>source</p>" },
+  });
+});
+
+it.each([1, 2])("rejects a full-page cursor cycle with a budget of %i pages", async (maxPages) => {
+  const client = await instance(true).connect();
+  const upstream = vi
+    .fn()
+    .mockResolvedValueOnce(page(row("original")))
+    .mockResolvedValueOnce(page(row("other")))
+    .mockResolvedValueOnce(page(row("original")));
+  vi.stubGlobal("fetch", upstream);
+  await call(client, "sync_notes");
+  if (maxPages === 1) await call(client, "sync_notes", { pageSize: 1, maxPages });
+  expect(await call(client, "sync_notes", { pageSize: 1, maxPages })).toMatchObject({
+    error: { code: "PARSER_FAILED" },
+  });
+  expect(await call(client, "get_sync_status")).toMatchObject(
+    maxPages === 1 ? { complete: false, totalCached: 2 } : { complete: true, totalCached: 1 },
+  );
+});
