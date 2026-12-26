@@ -162,3 +162,15 @@ it("applies hierarchical any/all and exclusion before paging", async () => {
   expect((await call(client,"list_notes",{...args,tagMode:"all",cursor:first.page.nextCursor})).error.code).toBe("CURSOR_EXPIRED");
   expect(await call(client,"search_notes",{...args,tagMode:"all",query:"sample"})).toMatchObject({items:[{slug:"3"}],page:{hasMore:false}});
 });
+
+it("uses zoned half-open ranges and counts unparseable matches before paging",async () => {
+  const client = await instance(true).connect();
+  const upstream = vi.fn().mockResolvedValue(page(...[undefined,1704067200,1704067201,1704067202].map(
+    (created_at,i)=>({...row(String(i)),created_at,updated_at:1710000100-i}))));
+  vi.stubGlobal("fetch",upstream);
+  const args = {createdFrom:"2024-01-01T08:00:00+08:00",createdTo:"2024-01-01T00:00:02Z",sortBy:"updatedAt",order:"asc"};
+  expect(await call(client,"list_notes",args)).toMatchObject({items:[{slug:"2"},{slug:"1"}],excludedInvalidTime:1});
+  expect(await call(client,"search_notes",{...args,query:"sample",updatedFrom:"2024-03-09T16:01:39Z"})).toMatchObject({items:[{slug:"1"}]});
+  expect((await call(client,"list_notes",{...args,createdTo:args.createdFrom})).error.code).toBe("BAD_REQUEST");
+  expect((await client.callTool({name:"list_notes",arguments:{createdFrom:"2024-01-01T00:00:00"}})).isError).toBe(true);
+});

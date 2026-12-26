@@ -19,3 +19,7 @@ List and search default to 20 results, maximum 100. Pass page.nextCursor as curs
 tags 支持父标签，tagMode 默认 any，all 要求全部匹配。excludeTags 始终优先，先筛选再分页。
 
 Use tags with tagMode any (default) or all. Parent tags include descendants. excludeTags wins before pagination.
+
+createdFrom / createdTo 与 updatedFrom / updatedTo 使用带时区的 ISO 8601 时间，含下界、不含上界。excludedInvalidTime 为因筛选时间不可解析而排除的匹配数。sortBy 选 createdAt（默认）或 updatedAt，order 选 asc 或 desc（默认），同时间按 slug 升序。
+
+Supply ISO 8601 timestamps with Z or an offset. From is inclusive and To exclusive for creation and update ranges. excludedInvalidTime counts matches skipped for invalid range timestamps. Sort by createdAt (default) or updatedAt in desc (default) or asc order, then slug ascending.

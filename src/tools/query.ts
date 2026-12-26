@@ -9,7 +9,14 @@ import { FlomoRequestError } from "../utils/errors.js";
 import { allSyncedNotesScope, limitSchema, recentNotesScope, scopeSchema, toPublicMemos } from "./common.js";
 import { loadHistory } from "./history.js";
 
+const timestamp = z.iso.datetime({offset:true}).optional();
 export const queryFields = {
+  createdFrom: timestamp.describe("Inclusive creation time, ISO 8601 with offset."),
+  createdTo: timestamp.describe("Exclusive creation time, ISO 8601 with offset."),
+  updatedFrom: timestamp.describe("Inclusive update time, ISO 8601 with offset."),
+  updatedTo: timestamp.describe("Exclusive update time, ISO 8601 with offset."),
+  sortBy: z.enum(["createdAt","updatedAt"]).optional().describe("Order by creation (default) or update time."),
+  order: z.enum(["asc","desc"]).optional().describe("Sort direction, descending by default."),
   limit: limitSchema,
   tags: z.array(z.string()).optional().describe("Include these tags and descendants."),
   tagMode: z.enum(["any","all"]).optional().describe("Require any (default) or all included tags."),
@@ -35,12 +42,23 @@ function expired(): never {
   throw new FlomoRequestError("CURSOR_EXPIRED", "查询游标已失效，请去掉 cursor 从第一页重新查询。");
 }
 
+function range(from?: string, to?: string) {
+  if (!from && !to) return;
+  const start = from ? Date.parse(from) : -Infinity;
+  const end = to ? Date.parse(to) : Infinity;
+  if (!(start < end)) throw new FlomoRequestError("BAD_REQUEST", "时间下界必须早于上界。");
+  return { start, end };
+}
+
 export async function queryNotes(client: FlomoReadClient, args: Query) {
   const { scope = "recent_notes", limit = 20, cursor } = args;
   const query = args.query?.trim().toLowerCase();
   const filters = { tags: normalizeTags(args.tags).sort(), excludeTags: normalizeTags(args.excludeTags).sort() };
   const tagMode = args.tagMode ?? "any";
-  const key = JSON.stringify([scope, limit, query, filters, tagMode]);
+  const { sortBy = "createdAt", order = "desc" } = args;
+  const created = range(args.createdFrom, args.createdTo);
+  const updated = range(args.updatedFrom, args.updatedTo);
+  const key = JSON.stringify([scope, limit, query, filters, tagMode, created, updated, sortBy, order]);
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
   let offset = 0;
@@ -66,9 +84,25 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   }
 
   const candidates = items.filter(item => matchesTags(item, filters, tagMode));
-  const matches = query === undefined ? candidates : matchingMemos(candidates, query);
-  matches.sort((a,b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) ||
-    (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const found = query === undefined ? candidates : matchingMemos(candidates, query);
+  let excludedInvalidTime = 0;
+  const matches = found.filter(item => {
+    const c = Date.parse(item.createdAt);
+    const u = Date.parse(item.updatedAt);
+    if ((created && !Number.isFinite(c)) || (updated && !Number.isFinite(u))) {
+      excludedInvalidTime++;
+      return false;
+    }
+    return (!created || (created.start <= c && c < created.end)) &&
+      (!updated || (updated.start <= u && u < updated.end));
+  });
+  matches.sort((a,b) => {
+    const left = Date.parse(a[sortBy]), right = Date.parse(b[sortBy]);
+    const difference = Number.isFinite(left) && Number.isFinite(right)
+      ? (left - right) * (order === "asc" ? 1 : -1)
+      : Number(Number.isFinite(right)) - Number(Number.isFinite(left));
+    return difference || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+  });
   const end = offset + limit;
   const hasMore = matches.length > end;
   const nextCursor = hasMore ? randomUUID() : undefined;
@@ -78,6 +112,7 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
   }
   return {
     ok: true,
+    excludedInvalidTime,
     items: toPublicMemos(matches.slice(offset, end)),
     refresh,
     scope: scope === "all_synced_notes" ? allSyncedNotesScope(status.complete, status.syncedAt) : recentNotesScope(),
