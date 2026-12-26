@@ -1,7 +1,7 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Memo } from "../models/memo.js";
-import { toPublicError } from "../utils/errors.js";
+import { toPublicError, WriteNotAppliedError } from "../utils/errors.js";
 
 export type ToolResponse = CallToolResult;
 
@@ -72,14 +72,19 @@ export function jsonToolResponse(value: unknown, isError = false): ToolResponse 
   } satisfies CallToolResult;
 }
 
-export async function runJsonTool(action: () => Promise<unknown>): Promise<ToolResponse> {
+export async function runJsonTool(action: () => Promise<unknown>, operation: "read" | "create" = "read"): Promise<ToolResponse> {
   try {
     return jsonToolResponse(await action());
   } catch (error) {
+    const detail = toPublicError(error);
     return jsonToolResponse(
       {
         ok: false,
-        error: toPublicError(error),
+        error: {
+          ...detail,
+          retryable: operation === "read" && ["RATE_LIMITED", "REQUEST_TIMEOUT"].includes(detail.code),
+          ...(operation === "create" ? { outcome: error instanceof WriteNotAppliedError ? "not_applied" : "unknown" } : {}),
+        },
       },
       true,
     );

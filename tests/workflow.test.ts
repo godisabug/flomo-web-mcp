@@ -68,3 +68,17 @@ it("blocks stale MCP and library writes before sending any request", async () =>
   await expect(app.writeClient.create({content:"hello"})).rejects.toMatchObject({code:"BAD_REQUEST"});
   expect(upstream).not.toHaveBeenCalled();
 });
+
+it("never retries an ambiguous create after losing its response", async () => {
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (_url:string, request:RequestInit) => {
+    writes.push(request.method!);
+    throw new TypeError("response lost");
+  });
+  const client = await instance().connect();
+  expect((await call(client,"create_note",{content:"memo"})).error)
+    .toMatchObject({code:"REMOTE_CHANGED",outcome:"unknown",retryable:false});
+  expect((await call(client,"create_note",{content:"  "})).error)
+    .toMatchObject({code:"BAD_REQUEST",outcome:"not_applied",retryable:false});
+  expect(writes).toEqual(["PUT"]);
+});

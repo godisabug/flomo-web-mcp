@@ -33,6 +33,8 @@ export class FlomoRequestError extends FlomoError {
   }
 }
 
+export class WriteNotAppliedError extends FlomoRequestError {}
+
 export class FlomoParseError extends FlomoError {
   constructor(message = "flomo 返回结构解析失败，内部接口可能已经变化。", options?: { cause?: unknown }) {
     super("PARSER_FAILED", message, options);
