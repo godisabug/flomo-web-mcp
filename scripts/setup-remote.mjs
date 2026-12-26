@@ -31,13 +31,37 @@ if (checking) {
   const get = (path) => fetch(base + path, { redirect: "error", signal: AbortSignal.timeout(8000) });
   const health = await get("/healthz");
   const challenge = await get("/mcp");
+  const resourcePath = "/.well-known/oauth-protected-resource/mcp";
   if (
     !health.ok ||
     !(await health.json()).ok ||
     challenge.status !== 401 ||
-    !challenge.headers.get("www-authenticate")?.includes(base + "/.well-known/oauth-protected-resource/mcp")
+    !challenge.headers.get("www-authenticate")?.includes('resource_metadata="' + base + resourcePath + '"')
   ) {
     throw new Error("Check HTTPS proxy, public origin and OAuth discovery");
+  }
+  const metadata = async (path) => {
+    const response = await get(path);
+    if (!response.ok) throw new Error("OAuth discovery failed at " + path);
+    return response.json();
+  };
+  const resource = await metadata(resourcePath);
+  if (
+    resource.resource !== base + "/mcp" ||
+    !Array.isArray(resource.authorization_servers) ||
+    !resource.authorization_servers.includes(base + "/")
+  ) {
+    throw new Error("Check OAuth resource and authorization server URLs");
+  }
+  const server = await metadata("/.well-known/oauth-authorization-server");
+  if (
+    server.issuer !== base + "/" ||
+    server.authorization_endpoint !== base + "/authorize" ||
+    server.token_endpoint !== base + "/token" ||
+    !Array.isArray(server.code_challenge_methods_supported) ||
+    !server.code_challenge_methods_supported.includes("S256")
+  ) {
+    throw new Error("Check OAuth issuer, authorization, token and PKCE settings");
   }
 } else {
   writeFileSync(

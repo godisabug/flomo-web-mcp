@@ -896,3 +896,20 @@ it("parses UTC suffixes on sync page boundaries", async () => {
   );
   expect(await call(client, "sync_notes", { pageSize: 1 })).toMatchObject({ complete: true });
 });
+
+it("expires recent metadata cursors before detail reads would refresh the cache", async () => {
+  const client = await instance(true).connect();
+  const upstream = vi.fn().mockResolvedValueOnce(page(row("a"), row("b")));
+  vi.stubGlobal("fetch", upstream);
+  const args = { projection: "metadata", limit: 1 };
+  const first = await call(client, "list_notes", args);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 46000);
+  try {
+    expect(await call(client, "list_notes", { ...args, cursor: first.page.nextCursor })).toMatchObject({
+      error: { code: "CURSOR_EXPIRED" },
+    });
+    expect(upstream).toHaveBeenCalledOnce();
+  } finally {
+    now.mockRestore();
+  }
+});

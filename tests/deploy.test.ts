@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { writeFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { parse } from "dotenv";
 import { loadConnectorConfig } from "../src/remote/config.js";
 
-it("creates private read-only connector settings once without logging credentials", ({onTestFinished}) => {
+it("creates private read-only connector settings once without logging credentials", ({ onTestFinished }) => {
   const cwd = mkdtempSync(join(tmpdir(), "connector-"));
   onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
   const run = (origin: string) =>
@@ -39,4 +39,36 @@ it("derives the Render endpoint without overriding an explicit public URL", () =
   expect(loadConnectorConfig({ ...env, PUBLIC_URL: "https://custom.example" }).mcpUrl.href).toBe(
     "https://custom.example/mcp",
   );
+});
+
+it("checks both OAuth discovery documents through the public proxy", ({ onTestFinished }) => {
+  const cwd = mkdtempSync(join(tmpdir(), "discovery-"));
+  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, ".env"), "PUBLIC_URL=https://example.org\nFLOMO_AUTHORIZATION=synthetic\n");
+  writeFileSync(join(cwd, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const mock = join(cwd, "proxy.mjs");
+  writeFileSync(
+    mock,
+    `
+ const base="https://example.org";
+ const resource="/.well-known/oauth-protected-resource/mcp";
+ globalThis.fetch=async url=>{
+  const path=new URL(url).pathname;
+  if(path===process.env.MISSING) return new Response(null,{status:404});
+  if(path==="/healthz") return Response.json({ok:true});
+  if(path==="/mcp") return new Response(null,{status:401,headers:{"www-authenticate":'Bearer resource_metadata="'+base+resource+'"'}});
+  if(path===resource) return Response.json({resource:base+"/mcp",authorization_servers:[base+"/"]});
+  if(path==="/.well-known/oauth-authorization-server") return Response.json({issuer:base+"/",authorization_endpoint:base+"/authorize",token_endpoint:base+"/token",code_challenge_methods_supported:["S256"]});
+  throw new Error("Unexpected request");
+ };
+ `,
+  );
+  const check = (missing = "") =>
+    spawnSync(process.execPath, ["--import", mock, resolve("scripts/setup-remote.mjs"), "--check"], {
+      cwd,
+      env: { PATH: cwd, MISSING: missing },
+    }).status;
+  expect(check()).toBe(0);
+  expect(check("/.well-known/oauth-protected-resource/mcp")).toBe(1);
+  expect(check("/.well-known/oauth-authorization-server")).toBe(1);
 });

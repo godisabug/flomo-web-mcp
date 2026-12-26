@@ -105,7 +105,8 @@ export class BearerFlomoReadClient implements FlomoReadClient {
   }
 
   currentItems(scope: NotesScopeSource): readonly Memo[] | undefined {
-    return scope === "recent_notes" ? this.cache?.items : this.syncCache.snapshot()?.items;
+    if (scope === "all_synced_notes") return this.syncCache.snapshot()?.items;
+    return this.cache && this.cache.expiresAt > Date.now() ? this.cache.items : undefined;
   }
 
   isSyncing(): boolean {
