@@ -6,6 +6,7 @@ const REFRESH_MAX_AGE_MS = 10 * 60_000;
 
 interface HistoryView {
   items: readonly Memo[];
+  identity?: WeakRef<readonly Memo[]>;
   refresh:
     | { attempted: false }
     | { attempted: true; ok: true; fallback: null }
@@ -63,7 +64,7 @@ export async function loadHistory(
       !read && client.supportsSnapshotQueries?.("all_synced_notes") === true
         ? client.currentItems?.("all_synced_notes")
         : undefined;
-    if (snapshot) return { items: snapshot, status, refresh };
+    if (snapshot) return { items: snapshot, identity: new WeakRef(snapshot), status, refresh };
     const items = await (read ? read() : client.listSynced());
     const after = client.getSyncStatus();
     if (sameHistory(status, after)) {

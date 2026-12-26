@@ -13,10 +13,22 @@ export function parseDateTimeInTimeZone(value: string, timezone: string): number
     text,
   );
   if (!fields) {
-    // Round-trip IMF-fixdate so Date.parse cannot silently normalize an impossible date.
-    if (!text.endsWith(" GMT")) return Number.NaN;
-    const instant = new Date(text);
-    return instant.toUTCString() === text ? instant.getTime() : Number.NaN;
+    // Validate the RFC wall time before applying its offset.
+    const rfc =
+      /^(?:([a-z]{3}), )?(\d{1,2}) ([a-z]{3}) (\d{4}) (\d{2}:\d{2}(?::\d{2})?) ?(GMT|UTC|[+-]\d{2}:?\d{2})$/i.exec(
+        text,
+      );
+    if (!rfc) return Number.NaN;
+    const [, weekday, day, month, year, clock, offset] = rfc;
+    const wall = new Date(year + " " + month + " " + day + " " + clock + " GMT");
+    if (
+      wall.getUTCDate() !== Number(day) ||
+      wall.getUTCFullYear() !== Number(year) ||
+      (weekday && wall.toUTCString().slice(0, 3).toLowerCase() !== weekday.toLowerCase())
+    )
+      return Number.NaN;
+    const zone = /^[+-]/.test(offset) ? offset : "Z";
+    return Date.parse(wall.toISOString().slice(0, -1) + zone);
   }
   const [, date, hour = "0", minute = "0", second = "0", fraction = "", zone] = fields;
   const parsed = new Date(date + "T00:00:00Z");

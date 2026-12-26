@@ -861,6 +861,7 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
         expect(await call("sync_notes", {})).toMatchObject({ complete: true });
         expect(positions).toHaveLength(2);
         expect(positions[1]).toEqual([rows[59].slug, String(rows[59].updated_at)]);
+        expect((await call("search_notes", { scope, query: "absent-keyword" })).items).toEqual([]);
         for (const name of ["list_notes", "search_notes"]) {
           const seen: string[] = [];
           let cursor: string | undefined;

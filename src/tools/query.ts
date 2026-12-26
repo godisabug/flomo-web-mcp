@@ -105,6 +105,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   sessions.set(client, pages);
   let offset = 0;
   let prior: Continuation | undefined;
+  let identity: Continuation["identity"];
   let items: readonly Memo[];
   let refresh: Continuation["refresh"];
   let status = { ...client.getSyncStatus() };
@@ -116,24 +117,35 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       const current = client.currentItems?.(scope);
       if (!current || entry.identity.deref() !== current) expired();
       items = current;
+      identity = entry.identity;
     } else if (scope === "recent_notes") {
       const batch = await client.getRecentBatch();
-      items = client.currentItems?.(scope) ?? batch;
+      const snapshot = client.currentItems?.(scope);
+      items = snapshot ?? batch;
+      if (snapshot) identity = new WeakRef(snapshot);
     } else {
-      ({ items, status } = await loadHistory(client, { force: false }));
+      ({ items, status, identity } = await loadHistory(client, { force: false }));
       if (!sameHistory(entry.status, status)) expired();
     }
     prior = entry;
     ({ offset, refresh } = entry);
   } else if (scope === "all_synced_notes") {
-    ({ items, status, refresh } = await loadHistory(client));
+    ({ items, status, refresh, identity } = await loadHistory(client));
   } else {
     const batch = await client.getRecentBatch();
-    items = client.currentItems?.(scope) ?? batch;
+    const snapshot = client.currentItems?.(scope);
+    items = snapshot ?? batch;
+    if (snapshot) identity = new WeakRef(snapshot);
   }
 
-  const identity = client.currentItems?.(scope) === items ? new WeakRef(items) : undefined;
   function continueAt(offset: number) {
+    if (
+      (identity && client.currentItems?.(scope) !== items) ||
+      (scope === "all_synced_notes" && !sameHistory(status, client.getSyncStatus()))
+    ) {
+      if (prior) expired();
+      throw new FlomoRequestError("REMOTE_CHANGED", "分页前笔记快照已变化，请重新查询。");
+    }
     const token = randomUUID();
     if (pages.size >= 256) pages.delete(pages.keys().next().value!);
     pages.set(token, {

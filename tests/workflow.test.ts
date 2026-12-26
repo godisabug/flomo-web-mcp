@@ -830,3 +830,39 @@ it("accepts GMT wall times and ISO midnight query bounds", async () => {
     excludedInvalidTime: 1,
   });
 });
+
+it("does not issue a history cursor when its snapshot was replaced during the first read", async () => {
+  const app = instance(true);
+  const client = await app.connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"))));
+  await call(client, "sync_notes");
+  let batch = await app.readClient.listSynced();
+  app.readClient.currentItems = () => {
+    queueMicrotask(() => {
+      batch = [...batch];
+    });
+    return batch;
+  };
+  expect(await call(client, "list_notes", { ...historyScope, limit: 1 })).toMatchObject({
+    error: { code: "REMOTE_CHANGED" },
+  });
+});
+
+it("validates RFC dates before applying numeric offsets", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        page(
+          { ...row("valid"), updated_at: "Mon, 01 Jan 2024 08:00:00 +0800" },
+          { ...row("invalid"), updated_at: "Fri, 30 Feb 2024 08:00:00 +0800" },
+        ),
+      ),
+  );
+  expect(await call(client, "list_notes", { updatedFrom: "2024-01-01T00:00:00Z" })).toMatchObject({
+    items: [{ slug: "valid", updatedAt: "2024-01-01T00:00:00.000Z" }],
+    excludedInvalidTime: 1,
+  });
+});
