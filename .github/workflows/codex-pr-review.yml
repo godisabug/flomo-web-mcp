@@ -3,7 +3,9 @@ name: Codex PR review
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    # Review when ready. A fix pushed in response must not request another review.
+    # The reusable workflow skips drafts. Mark ready again for an explicit new pass.
+    types: [opened, reopened, ready_for_review]
 
 permissions:
   contents: read

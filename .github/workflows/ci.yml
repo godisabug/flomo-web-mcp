@@ -8,6 +8,11 @@ on:
     branches:
       - main
 
+# Keep every main build, but only verify the latest revision of each PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
