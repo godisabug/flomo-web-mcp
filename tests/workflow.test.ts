@@ -550,3 +550,41 @@ it("excludes impossible calendar dates instead of rolling them into the next mon
     await call(client, "list_notes", { updatedFrom: "2024-02-29T00:00:00Z", updatedTo: "2024-03-02T00:00:00Z" }),
   ).toMatchObject({ items: [{ slug: "leap" }], excludedInvalidTime: 2 });
 });
+
+it("does not bypass host filtering when advanced queries are disabled", async () => {
+  const config = loadEnv({});
+  const shared = createFlomoClients(config);
+  const raw = vi.fn(async () => [
+    { slug: "private", content: "hidden", url: "", tags: [], createdAt: "", updatedAt: "" },
+  ]);
+  const readClient = Object.assign(shared.readClient, {
+    supportsSnapshotQueries: () => false,
+    list: async () => [],
+    search: async () => [],
+    getRecentBatch: raw,
+    listSynced: raw,
+    getSyncStatus: () => ({ synced: true, complete: true, syncedAt: new Date().toISOString(), totalCached: 1 }),
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "restricted", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(config, { ...shared, readClient }).connect(a);
+  await client.connect(b);
+  expect(await call(client, "list_notes")).toMatchObject({ items: [] });
+  for (const args of [{ projection: "full" }, historyScope, { tags: ["test"] }]) {
+    expect(await call(client, "list_notes", args)).toMatchObject({ ok: false, error: { code: "BAD_REQUEST" } });
+  }
+  expect(await call(client, "search_notes", { query: "hidden", projection: "metadata" })).toMatchObject({ ok: false });
+  expect(raw).not.toHaveBeenCalled();
+});
+
+it("never skips notes silently after a library user mutates the recent batch", async () => {
+  const app = instance(true);
+  const client = await app.connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"), row("c"))));
+  const first = await call(client, "list_notes", { limit: 1 });
+  const batch = await app.readClient.getRecentBatch();
+  batch.shift();
+  const next = await call(client, "list_notes", { limit: 1, cursor: first.page.nextCursor });
+  expect(next).toMatchObject({ ok: false, error: { code: "CURSOR_EXPIRED" } });
+});

@@ -34,10 +34,6 @@ Use projection metadata on list and search for slug, tags, URL and dates only. P
 
 The SDK integration test runs stdio and authenticated loopback HTTP against one synthetic upstream. Both list and keyword search must return the same 126 ordered IDs across four metadata pages with exact URLs, one selected source check and zero upstream writes. This does not certify a hosted App.
 
-旧版库宿主未提供 currentItems 时，原有列表、搜索和原文请求继续使用宿主的查询方法。旧接口只能返回截断后的列表或搜索结果，因此这些调用保留原响应格式。要启用快照分页，请实现 currentItems，为每次新提交或创建回填提供新的数组引用。
+自定义库宿主默认沿用自己的列表、搜索和原文查询方法，不提供分页信息。只有 supportsSnapshotQueries(scope) 对相应范围明确返回 true 时，才启用基于快照的列表和搜索。启用前确保批次只包含允许读取的笔记。未启用时，高级筛选、历史列表和字段投影将被拒绝。
 
-Library hosts without currentItems retain their own list, search and lookup behavior for existing requests. Their capped list and search methods cannot signal remaining matches, so these calls retain the original response shape. Implement currentItems to opt into snapshot pagination and replace the array on every commit and creation.
-
-宿主可按范围实现 supportsSnapshotQueries(scope)，在首次加载前声明可用的快照查询。未声明时，旧请求只在对应范围实际有 currentItems 数组时使用快照。时间筛选会排除不存在的日历日期。
-
-Hosts may implement supportsSnapshotQueries(scope) to opt in before the first load. Otherwise existing requests use snapshot queries only when currentItems returns an array for that scope. Time filters exclude impossible calendar dates.
+Library hosts keep their existing list, search and lookup methods by default, without pagination metadata. Return true from supportsSnapshotQueries(scope) only for scopes whose entire batch is safe to expose. Other scopes reject advanced filters, history listing and field projection. Use currentItems to expose a stable array per snapshot. Replace it on every sync or creation. Time filters exclude impossible calendar dates.

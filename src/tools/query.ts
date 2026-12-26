@@ -40,7 +40,8 @@ type Query = z.infer<typeof schema>;
 interface Continuation {
   key: string;
   offset: number;
-  revision: WeakRef<readonly Memo[]> | string;
+  identity?: WeakRef<readonly Memo[]>;
+  revision: string;
   refresh?: Awaited<ReturnType<typeof loadHistory>>["refresh"];
   syncedAt?: string;
 }
@@ -84,7 +85,7 @@ function normalize(args: Query) {
 
 type Conditions = ReturnType<typeof normalize>;
 
-// Hosts without snapshot identities must revalidate the current rows before resuming.
+// Even with stable identity, library callers can mutate a batch or a memo in place.
 function fingerprint(items: readonly Memo[]) {
   const hash = createHash("sha256");
   for (const item of items) hash.update(JSON.stringify(item));
@@ -97,26 +98,26 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   const pages = sessions.get(client) ?? new Map<string, Continuation>();
   sessions.set(client, pages);
   let offset = 0;
+  let revision: string | undefined;
   let items: readonly Memo[];
   let refresh: Continuation["refresh"];
   let status = client.getSyncStatus();
   if (cursor !== undefined) {
     const entry = pages.get(cursor);
     if (!entry || entry.key !== key) expired();
-    if (entry.revision instanceof WeakRef) {
+    if (scope === "all_synced_notes" && entry.syncedAt !== status.syncedAt) expired();
+    if (entry.identity) {
       const current = client.currentItems?.(scope);
-      if (!current || entry.revision.deref() !== current) expired();
+      if (!current || entry.identity.deref() !== current) expired();
       items = current;
+    } else if (scope === "recent_notes") {
+      items = await client.getRecentBatch();
     } else {
-      if (scope === "all_synced_notes" && entry.syncedAt !== status.syncedAt) expired();
-      if (scope === "recent_notes") {
-        items = await client.getRecentBatch();
-      } else {
-        ({ items, status } = await loadHistory(client, { force: false }));
-        if (entry.syncedAt !== status.syncedAt) expired();
-      }
-      if (fingerprint(items) !== entry.revision) expired();
+      ({ items, status } = await loadHistory(client, { force: false }));
+      if (entry.syncedAt !== status.syncedAt) expired();
     }
+    revision = fingerprint(items);
+    if (revision !== entry.revision) expired();
     ({ offset, refresh } = entry);
   } else if (scope === "all_synced_notes") {
     ({ items, status, refresh } = await loadHistory(client));
@@ -127,8 +128,15 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   function continueAt(offset: number) {
     const token = randomUUID();
     if (pages.size >= 256) pages.delete(pages.keys().next().value!);
-    const revision = client.currentItems?.(scope) === items ? new WeakRef(items) : fingerprint(items);
-    pages.set(token, { key, offset, revision, refresh, syncedAt: status.syncedAt });
+    const identity = client.currentItems?.(scope) === items ? new WeakRef(items) : undefined;
+    pages.set(token, {
+      key,
+      offset,
+      identity,
+      revision: revision ?? fingerprint(items),
+      refresh,
+      syncedAt: status.syncedAt,
+    });
     return token;
   }
   return { items, offset, refresh, status, continueAt };
@@ -168,23 +176,24 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
     ([key, value]) => value === undefined || ["scope", "query", "limit"].includes(key),
   );
   const requestedScope = args.scope ?? "recent_notes";
-  const snapshots =
-    client.supportsSnapshotQueries?.(requestedScope) ?? client.currentItems?.(requestedScope) !== undefined;
-  if (!snapshots && originalRequest) {
+  if (client.supportsSnapshotQueries?.(requestedScope) !== true) {
+    if (args.cursor !== undefined) expired();
+    if (!originalRequest) {
+      throw new FlomoRequestError("BAD_REQUEST", "当前宿主未启用该范围的快照查询。");
+    }
     const { query, limit, scope } = args;
     if (scope !== "all_synced_notes") {
       const items = query === undefined ? await client.list(limit) : await client.search(query, limit);
       return { ok: true, items: toPublicMemos(items), scope: recentNotesScope() };
     }
-    if (query !== undefined) {
-      const { items, status, refresh } = await loadHistory(client, { read: () => client.searchSynced(query, limit) });
-      return {
-        ok: true,
-        items: toPublicMemos([...items]),
-        scope: allSyncedNotesScope(status.complete, status.syncedAt),
-        refresh,
-      };
-    }
+    if (query === undefined) throw new FlomoRequestError("BAD_REQUEST", "当前宿主未启用历史列表。");
+    const { items, status, refresh } = await loadHistory(client, { read: () => client.searchSynced(query, limit) });
+    return {
+      ok: true,
+      items: toPublicMemos([...items]),
+      scope: allSyncedNotesScope(status.complete, status.syncedAt),
+      refresh,
+    };
   }
   const conditions = normalize(args);
   const { scope, limit } = conditions;
