@@ -63,8 +63,7 @@ export function parseMemo(raw: unknown, baseUrl = "https://flomoapp.com", timezo
   ]);
   const url = pickString(raw, ["url", "link", "share_url"]) ?? buildMemoUrl(baseUrl, slug);
   const createdAt = normalizeDate(raw.created_at ?? raw.createdAt ?? raw.created_time ?? raw.created, timezone) ?? "";
-  const updated = raw.updated_at ?? raw.updatedAt ?? raw.updated_time ?? raw.modified_at ?? raw.modified;
-  const updatedAt = normalizeDate(updated, timezone) ?? "";
+  const updatedAt = memoUpdatedAt(raw, timezone);
   const files = extractMemoFiles(raw);
 
   return {
@@ -153,6 +152,11 @@ function normalizeMemoFile(value: unknown, sourceKey: string): MemoFile | undefi
     ...(mimeType ? { mimeType } : {}),
   };
   return Object.keys(file).length > 0 ? file : undefined;
+}
+
+export function memoUpdatedAt(raw: Record<string, unknown>, timezone: string): string {
+  const updated = raw.updated_at ?? raw.updatedAt ?? raw.updated_time ?? raw.modified_at ?? raw.modified;
+  return normalizeDate(updated, timezone) ?? "";
 }
 
 function normalizeDate(value: unknown, timezone: string): string | undefined {

@@ -661,11 +661,13 @@ it("keeps offline host lookups available before any successful sync", async () =
     supportsSnapshotQueries: () => false,
     syncAll,
     searchSynced: async () => [memo],
+    listSynced: async () => [memo],
     getSyncedBySlug: async () => memo,
   });
   const client = await app.connect();
   expect(await call(client, "search_notes", { ...historyScope, query: "import" })).toMatchObject({ items: [memo] });
   expect(await call(client, "get_note", { ...historyScope, slug: "local" })).toMatchObject({ memo });
+  expect(await call(client, "list_tags", historyScope)).toMatchObject({ memoCount: 1 });
   expect(syncAll).not.toHaveBeenCalled();
 });
 
@@ -699,4 +701,31 @@ it("does not infer missing update times from creation dates", async () => {
     items: [],
     excludedInvalidTime: 1,
   });
+});
+
+it("rejects an out-of-range full page cursor before requesting another page", async () => {
+  const client = await instance(true).connect();
+  const upstream = vi
+    .fn()
+    .mockResolvedValueOnce(page({ ...row("bad"), updated_at: 1e18 }))
+    .mockResolvedValueOnce(page());
+  vi.stubGlobal("fetch", upstream);
+  expect(await call(client, "sync_notes", { pageSize: 1 })).toMatchObject({ error: { code: "PARSER_FAILED" } });
+  expect(upstream).toHaveBeenCalledOnce();
+});
+
+it("binds recent cursors to the host snapshot even when the batch is a copy", async () => {
+  const app = instance(true);
+  let batch = ["a", "b"].map((slug) => ({ slug, content: "import", tags: [], url: "", createdAt: "", updatedAt: "" }));
+  Object.assign(app.readClient, {
+    supportsSnapshotQueries: () => true,
+    currentItems: () => batch,
+    getRecentBatch: async () => [...batch],
+  });
+  const client = await app.connect();
+  const first = await call(client, "list_notes", { limit: 1 });
+  const next = { limit: 1, cursor: first.page.nextCursor };
+  expect(await call(client, "list_notes", next)).toMatchObject({ items: [{ slug: "b" }] });
+  batch = [...batch];
+  expect(await call(client, "list_notes", next)).toMatchObject({ error: { code: "CURSOR_EXPIRED" } });
 });

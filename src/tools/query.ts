@@ -112,7 +112,8 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       if (!current || entry.identity.deref() !== current) expired();
       items = current;
     } else if (scope === "recent_notes") {
-      items = await client.getRecentBatch();
+      const batch = await client.getRecentBatch();
+      items = client.currentItems?.(scope) ?? batch;
     } else {
       ({ items, status } = await loadHistory(client, { force: false }));
       if (!sameHistory(entry.status, status)) expired();
@@ -122,13 +123,14 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   } else if (scope === "all_synced_notes") {
     ({ items, status, refresh } = await loadHistory(client));
   } else {
-    items = await client.getRecentBatch();
+    const batch = await client.getRecentBatch();
+    items = client.currentItems?.(scope) ?? batch;
   }
 
+  const identity = client.currentItems?.(scope) === items ? new WeakRef(items) : undefined;
   function continueAt(offset: number) {
     const token = randomUUID();
     if (pages.size >= 256) pages.delete(pages.keys().next().value!);
-    const identity = client.currentItems?.(scope) === items ? new WeakRef(items) : undefined;
     pages.set(token, {
       key,
       offset,

@@ -19,7 +19,9 @@ export function registerListTagsTool(server: McpServer, readClient: FlomoReadCli
     async ({ scope }) =>
       runJsonTool(async () => {
         if (scope === "all_synced_notes") {
-          const { items: memos, status, refresh } = await loadHistory(readClient);
+          const { items: memos, status, refresh } = await loadHistory(readClient, {
+            force: readClient.supportsSnapshotQueries?.(scope) === true ? undefined : false,
+          });
           return {
             ok: true,
             memoCount: memos.length,

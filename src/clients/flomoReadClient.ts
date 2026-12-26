@@ -1,6 +1,6 @@
 import type { EnvConfig } from "../config/env.js";
 import type { Memo } from "../models/memo.js";
-import { parseMemo } from "../parsers/memoParser.js";
+import { memoUpdatedAt, parseMemo } from "../parsers/memoParser.js";
 import { SessionSyncCache, type SyncPage } from "../sync/sessionSyncCache.js";
 import type {
   FlomoReadClient,
@@ -12,7 +12,6 @@ import type {
 } from "../types/flomo.js";
 import { normalizeBoundedInteger } from "../utils/bounds.js";
 import { FlomoRequestError } from "../utils/errors.js";
-import { parseDateTimeInTimeZone } from "../utils/time.js";
 import { appendQueryString, buildFlomoWebQuery, getFlomoTz } from "./flomoWeb.js";
 import type { FlomoHttpClient } from "./http.js";
 
@@ -254,11 +253,8 @@ function extractNextCursor(rawItems: unknown[], timezone: string): MemoPageCurso
   }
 
   const latestSlug = pickString(raw, ["slug", "memo_slug", "memo_id", "id"]);
-  const latestUpdatedAt = pickUnixSeconds(
-    raw.updated_at ?? raw.updatedAt ?? raw.updated_time ?? raw.modified_at ?? raw.modified,
-    timezone,
-  );
-  if (!latestSlug || latestUpdatedAt === undefined) {
+  const latestUpdatedAt = Math.trunc(Date.parse(memoUpdatedAt(raw, timezone)) / 1000);
+  if (!latestSlug || !Number.isFinite(latestUpdatedAt)) {
     return undefined;
   }
 
@@ -277,26 +273,6 @@ function pickString(record: Record<string, unknown>, keys: string[]): string | u
 
     if (typeof value === "number" && Number.isFinite(value)) {
       return String(value);
-    }
-  }
-
-  return undefined;
-}
-
-function pickUnixSeconds(value: unknown, timezone: string): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value < 1_000_000_000_000 ? Math.trunc(value) : Math.trunc(value / 1000);
-  }
-
-  if (typeof value === "string" && value.trim()) {
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) {
-      return pickUnixSeconds(numeric, timezone);
-    }
-
-    const parsed = parseDateTimeInTimeZone(value, timezone);
-    if (Number.isFinite(parsed)) {
-      return Math.trunc(parsed / 1000);
     }
   }
 
