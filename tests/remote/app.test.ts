@@ -945,19 +945,20 @@ it("documents the current isolation gap between two grants on the same account",
 it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
   "reads a fixture through the Compose gateway and refreshes after recreation",
   async () => {
-    const { execFileSync } = await import("node:child_process");
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
     const compose = (...args: string[]) =>
-      execFileSync("docker", ["compose", ...args], {
+      exec("docker", ["compose", ...args], {
         cwd: "deploy/docker",
         timeout: 120000,
-        stdio: "pipe",
       });
     if (!process.env.COMPOSE_PROJECT_NAME?.startsWith("flomo-ci-")) throw new Error("Expected disposable CI project");
     const localBase = base;
     base = "http://127.0.0.1:8787";
     try {
-      compose("exec", "-T", "server", "sh", "-ec", 'test "$(id -u)" != 0 && test -w /data');
-      compose(
+      await compose("exec", "-T", "server", "sh", "-ec", 'test "$(id -u)" != 0 && test -w /data');
+      await compose(
         "exec",
         "-T",
         "server",
@@ -986,7 +987,7 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
       } finally {
         await client.close();
       }
-      compose("up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never");
+      await compose("up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never");
       const response = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token }, secret);
       expect(response.status).toBe(200);
       const renewed = (await response.json()) as { access_token: string };

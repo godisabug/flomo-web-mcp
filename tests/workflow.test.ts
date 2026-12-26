@@ -303,3 +303,29 @@ it("invalidates a legacy library client's cursor when rows change at the same sy
     error: { code: "CURSOR_EXPIRED" },
   });
 });
+
+it("keeps random selection tied to the status captured before an overlapping commit", async () => {
+  const config = loadEnv({});
+  const shared = createFlomoClients(config);
+  const first = "2026-01-01T00:00:00Z";
+  let status = { synced: true, complete: false, syncedAt: first, totalCached: 1 };
+  const readClient = Object.assign(shared.readClient, {
+    currentItems: () => undefined,
+    getSyncStatus: () => status,
+    async listSynced() {
+      const items = [{ slug: "partial", content: "fixture", url: "", tags: [], createdAt: first, updatedAt: first }];
+      await Promise.resolve();
+      status = { ...status, complete: true, syncedAt: "2026-01-02T00:00:00Z" };
+      return items;
+    },
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "overlap", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(config, { ...shared, readClient }).connect(a);
+  await client.connect(b);
+  expect(await call(client, "random_note", { refresh: false })).toMatchObject({
+    memo: { slug: "partial" },
+    scope: { complete: false, syncedAt: first },
+  });
+});

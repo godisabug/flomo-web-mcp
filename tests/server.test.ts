@@ -260,7 +260,6 @@ describe("createFlomoMcpServer", () => {
           totalCached: 12,
           pages: 2,
           complete: true,
-          stopReason: "end" as const,
           syncedAt: "2026-05-03T00:00:00.000Z",
         };
       },
@@ -302,6 +301,7 @@ describe("createFlomoMcpServer", () => {
       const syncResult = await client.callTool({ name: "sync_notes", arguments: { pageSize: 200, maxPages: 3 } });
       const syncPayload = parseToolJson(syncResult);
       expect(syncPayload).toMatchObject({
+        stopReason: "end",
         ok: true,
         synced: 12,
         totalCached: 12,

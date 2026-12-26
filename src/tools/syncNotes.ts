@@ -32,6 +32,7 @@ export function registerSyncNotesTool(server: McpServer, readClient: FlomoReadCl
         return {
           ok: true,
           ...result,
+          stopReason: result.stopReason ?? (result.complete ? "end" : "max_pages"),
           scope: allSyncedNotesScope(result.complete, result.syncedAt),
         };
       }),

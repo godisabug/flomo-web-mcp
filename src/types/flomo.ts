@@ -27,7 +27,7 @@ export interface SyncNotesResult {
   pages: number;
   complete: boolean;
   /** complete is true exactly when this is "end". */
-  stopReason: SyncStopReason;
+  stopReason?: SyncStopReason;
   syncedAt: string;
   nextCursor?: MemoPageCursor;
 }
