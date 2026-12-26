@@ -820,3 +820,29 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
     rmSync(dir,{recursive:true,force:true});
   }
 },15000);
+
+it("documents the current isolation gap between two grants on the same account",async () => {
+  const original = fetch;
+  vi.stubGlobal("fetch",(url:string | URL, init:RequestInit) =>
+    String(url).startsWith("https://flomoapp.com/") ? Response.json({data:[
+      {slug:"open",content:"demo #public",created_at:1710000100},
+      {slug:"hidden",content:"demo #restricted",created_at:1710000000},
+    ]}) : original(url,init));
+  await restartReadOnly();
+  const owner = await remoteClient((await signIn()).access_token);
+  const limited = await remoteClient((await signIn()).access_token);
+  const scope = "all_synced_notes";
+  const read = async (client: Client,name:string,args = {})=>{
+    const result = await client.callTool({name,arguments:args});
+    return JSON.parse((result.content as {text:string}[])[0].text);
+  };
+  try {
+    const first = await read(owner,"list_notes",{scope,limit:1});
+    expect((await read(limited,"search_notes",{scope,query:"demo",tags:["public"]})).items).toHaveLength(1);
+    expect((await read(limited,"get_sync_status")).totalCached).toBe(2);
+    expect((await read(limited,"list_tags",{scope})).tags).toContainEqual({tag:"#restricted",count:1});
+    expect((await read(limited,"random_note",{refresh:false,tags:["restricted"]})).memo.slug).toBe("hidden");
+    expect((await read(limited,"get_note",{scope,slug:"hidden"})).memo.content).toContain("#restricted");
+    expect((await read(limited,"list_notes",{scope,limit:1,cursor:first.page.nextCursor})).items[0].slug).toBe("hidden");
+  } finally { await owner.close(); await limited.close(); }
+});
