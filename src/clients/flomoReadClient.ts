@@ -54,13 +54,16 @@ export class BearerFlomoReadClient implements FlomoReadClient {
     }
 
     if (this.loadingRecent) return this.loadingRecent;
-    const pending = this.fetchRecentBatch();
+    const pending = this.fetchRecentBatch().then((items) => {
+      if (this.loadingRecent !== pending) {
+        throw new FlomoRequestError("REMOTE_CHANGED", "读取期间近期笔记已变化，请重新查询。");
+      }
+      this.cache = { expiresAt: Date.now() + CACHE_TTL_MS, items };
+      return items;
+    });
     this.loadingRecent = pending;
     try {
-      const items = await pending;
-      // A creation may invalidate this request before its response arrives.
-      if (this.loadingRecent === pending) this.cache = { expiresAt: Date.now() + CACHE_TTL_MS, items };
-      return items;
+      return await pending;
     } finally {
       if (this.loadingRecent === pending) this.loadingRecent = undefined;
     }

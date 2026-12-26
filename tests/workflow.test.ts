@@ -789,3 +789,44 @@ it("accepts a space before a numeric offset while validating the local date", as
     excludedInvalidTime: 1,
   });
 });
+
+it("does not issue cursors to concurrent readers invalidated during creation", async () => {
+  const app = instance(false);
+  const a = await app.connect(),
+    b = await app.connect();
+  let finish!: (response: Response) => void;
+  const upstream = vi
+    .fn()
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ data: row("created") }));
+  vi.stubGlobal("fetch", upstream);
+  const reads = [call(a, "list_notes", { limit: 1 }), call(b, "list_notes", { limit: 1 })];
+  await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce());
+  expect(await call(a, "create_note", { content: "created" })).toMatchObject({ ok: true });
+  finish(page(row("old"), row("older")));
+  for (const result of await Promise.all(reads)) expect(result).toMatchObject({ error: { code: "REMOTE_CHANGED" } });
+});
+
+it("accepts GMT wall times and ISO midnight query bounds", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        page(
+          { ...row("valid"), updated_at: "2024-02-29 12:00:00 GMT" },
+          { ...row("invalid"), updated_at: "2024-02-30 12:00:00 GMT" },
+          { ...row("end"), updated_at: "2025-01-01T00:00:00Z" },
+        ),
+      ),
+  );
+  expect(await call(client, "list_notes", { updatedTo: "2024-12-31T24:00:00Z" })).toMatchObject({
+    items: [{ slug: "valid" }],
+    excludedInvalidTime: 1,
+  });
+});

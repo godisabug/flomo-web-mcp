@@ -10,8 +10,13 @@ import { FlomoRequestError } from "../utils/errors.js";
 import { allSyncedNotesScope, limitSchema, recentNotesScope, scopeSchema, toPublicMemos } from "./common.js";
 import { loadHistory, sameHistory } from "./history.js";
 
-const timestamp = z.iso
-  .datetime({ offset: true })
+const isoTime = z.iso.datetime({ offset: true });
+const midnight = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T24:00(?::00(?:\.0{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/)
+  .refine((value) => isoTime.safeParse(value.replace("T24:", "T00:")).success);
+const timestamp = z
+  .union([isoTime, midnight])
   .refine((value) => !/\.\d{4}/u.test(value), "Use at most three fractional second digits.")
   .optional();
 export const queryFields = {
