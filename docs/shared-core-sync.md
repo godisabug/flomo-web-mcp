@@ -8,9 +8,11 @@ Previous baseline: 0.2.0 ↔ `v0.2.0` (`9c6400b`).
 
 In 0.2.0 the shared behavior changes (timezone-aware date and sync-cursor parsing, generic messages for unexpected errors) were made in flomo-web-mcp first (#1) and ported to flomo-web-cli (godisabug/flomo-web-cli#5).
 
-## Pending port to flomo-web-cli
+## Shared Core release candidate (#42)
 
-The sync end conditions changed in flomo-web-mcp first and are not yet in a Shared Core Baseline: a full page without a continuation cursor, or with an unchanged one, fails with `PARSER_FAILED` instead of reporting a complete sync, and sync results add `stopReason`. Port the equivalent cases from `tests/sessionSyncCache.test.ts` to flomo-web-cli before the next Shared Core release.
+CLI aa99981 and MCP 9decccd agree on short pages (end), page budgets (max_pages), and full pages with a missing or unchanged cursor (PARSER_FAILED). CLI tests passed locally. Keep v0.2.1 as the published baseline until both distributions release the same version. Record the new CLI tag and SHA here at that point. Session scheduling and authorization remain MCP-specific.
+
+两端已对齐分页用例。共同发版后用实际 CLI 标签和提交更新基线，会话调度和授权留在 MCP。
 
 ## Parity contract
 
