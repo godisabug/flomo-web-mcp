@@ -14,6 +14,14 @@ const toolNames = [
 ];
 
 describe("README", () => {
+  it.each(["README.md", "README.en.md"])("uses a verified read-only source build in %s", async (file) => {
+    const readme = await readFile(file, "utf8");
+    expect(readme).toContain("npm run smoke:stdio -- --read-only");
+    expect(readme).toContain('"command": "node"');
+    expect(readme).toContain('"FLOMO_READ_ONLY": "true"');
+    expect(readme).not.toContain('"command": "npx"');
+    expect(readme).not.toContain("npx -y flomo-web-mcp");
+  });
   it("documents related CLI project and Chinese risk notes", async () => {
     const readme = await readFile("README.md", "utf8");
 
@@ -26,7 +34,6 @@ describe("README", () => {
     expect(readme).toContain('"refresh": false');
     expect(readme).toContain("Session Sync Cache");
     expect(readme).toContain("[English](README.en.md)");
-    expect(readme).toContain('"args": ["-y", "flomo-web-mcp"]');
     for (const tool of toolNames) {
       expect(readme).toContain(`\`${tool}\``);
     }

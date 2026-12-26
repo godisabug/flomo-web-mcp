@@ -35,7 +35,7 @@ export function registerGetNoteTool(server: McpServer, readClient: FlomoReadClie
           const { items, status, refresh } = await loadHistory(readClient, {
             read: lookup,
           });
-          const memo = items.find((item) => item.slug === slug) ?? null;
+          const memo = items[0] ?? null;
           return {
             ok: true,
             memo: memo && toPublicMemo(memo, { includeHtml }),

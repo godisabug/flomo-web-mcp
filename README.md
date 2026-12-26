@@ -14,15 +14,28 @@
 
 ## 快速开始
 
-1. 按[获取 Authorization](#获取-authorization)拿到你的 `Authorization`。
-2. 在 MCP 客户端的配置中加入下面的内容（无需预先安装，`npx` 会自动下载并运行）：
+**npm 0.2.3 会忽略只读开关，仍可写入。** 在支持只读的版本发布前，请使用以下源码构建。先验证工具列表，再提供凭据。
+
+1. 在新目录运行以下命令。
+
+   ```bash
+   git clone https://github.com/godisabug/flomo-web-mcp.git
+   cd flomo-web-mcp
+   git fetch origin refs/pull/40/head
+   git switch --detach FETCH_HEAD
+   npm ci
+   npm run build
+   npm run smoke:stdio -- --read-only
+   ```
+
+2. 确认命令成功，输出包含 `get_sync_status` 且没有 `create_note`。按[获取 Authorization](#获取-authorization)取得凭据，将下面的路径替换为刚构建的绝对路径。
 
    ```json
    {
      "mcpServers": {
        "flomo": {
-         "command": "npx",
-         "args": ["-y", "flomo-web-mcp"],
+         "command": "node",
+         "args": ["/absolute/path/flomo-web-mcp/dist/index.js"],
          "env": {
            "FLOMO_READ_ONLY": "true",
            "FLOMO_AUTHORIZATION": "Bearer your-token-here"
@@ -30,12 +43,6 @@
        }
      }
    }
-   ```
-
-   使用 Claude Code 时，也可以直接运行：
-
-   ```bash
-   claude mcp add flomo -e FLOMO_READ_ONLY=true -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
    ```
 
 3. 重启客户端，然后直接问它，例如“看看我最近的 flomo 笔记”或“帮我随机翻一条带 #读书 的 memo”。
@@ -102,42 +109,7 @@
 
 ## 安装
 
-### 通过 npx 运行（推荐）
-
-即[快速开始](#快速开始)中的配置，不需要单独安装，`npx` 会使用 npm 上的最新版本。
-
-### 通过 npm 全局安装
-
-```bash
-npm install -g flomo-web-mcp
-```
-
-然后在客户端配置中把 `command` 改为 `flomo-web-mcp`，并去掉 `args`：
-
-```json
-{
-  "mcpServers": {
-    "flomo": {
-      "command": "flomo-web-mcp",
-      "env": {
-        "FLOMO_READ_ONLY": "true",
-        "FLOMO_AUTHORIZATION": "Bearer your-token-here"
-      }
-    }
-  }
-}
-```
-
-### 从源码运行
-
-```bash
-git clone https://github.com/godisabug/flomo-web-mcp.git
-cd flomo-web-mcp
-npm install
-npm run build
-```
-
-客户端配置中使用 `"command": "node"`，`args` 填构建产物的绝对路径，例如 `["D:/Projects/flomo-web-mcp/dist/index.js"]`。运行 `npm run verify` 可以执行完整本地验证。
+按照[快速开始](#快速开始)构建并验证。升级后重新运行只读检查。启动目录下的旧配置不会自动启用只读。
 
 ## 配置
 

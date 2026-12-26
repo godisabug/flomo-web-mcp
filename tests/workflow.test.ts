@@ -483,7 +483,7 @@ it("uses the custom history lookup when only recent items have a snapshot", asyn
     getSyncStatus: () => ({ synced: true, complete: true, totalCached: 1, syncedAt: new Date().toISOString() }),
     listSynced: async () => [],
     getSyncedBySlug: async (slug: string) => ({
-      slug,
+      slug: slug.toLowerCase(),
       html: "<p>source</p>",
       content: "source",
       tags: [],
@@ -497,7 +497,7 @@ it("uses the custom history lookup when only recent items have a snapshot", asyn
   clients.push(client);
   await createFlomoMcpServer(config, { ...shared, readClient }).connect(a);
   await client.connect(b);
-  expect(await call(client, "get_note", { ...historyScope, slug: "detail", includeHtml: true })).toMatchObject({
+  expect(await call(client, "get_note", { ...historyScope, slug: "DETAIL", includeHtml: true })).toMatchObject({
     memo: { html: "<p>source</p>" },
   });
 });
@@ -518,4 +518,12 @@ it.each([1, 2])("rejects a full-page cursor cycle with a budget of %i pages", as
   expect(await call(client, "get_sync_status")).toMatchObject(
     maxPages === 1 ? { complete: false, totalCached: 2 } : { complete: true, totalCached: 1 },
   );
+});
+
+it("does not substitute createdAt when a malformed update time falls in a filter", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page({ ...row("invalid"), updated_at: "99999999999999999" })));
+  expect(
+    await call(client, "list_notes", { updatedFrom: "2024-03-09T00:00:00Z", updatedTo: "2024-03-10T00:00:00Z" }),
+  ).toMatchObject({ items: [], excludedInvalidTime: 1 });
 });

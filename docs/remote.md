@@ -2,7 +2,7 @@
 
 可在自有 HTTPS 端点添加 Claude 自定义连接器。接入前先确认账号权限，查看[部署、费用与实测范围](operations.md)。ChatGPT 回调需要单独启用，真实 App 兼容性待验证。
 
-本地用 stdio 版（`npx -y flomo-web-mcp`）就够的话，不需要这个。
+本地用[只读 stdio 构建](../README.md#快速开始)就够的话，不需要这个。
 
 ## 它做什么
 
@@ -36,7 +36,10 @@ Claude ──HTTPS──> 反向代理(443) ──> gateway(127.0.0.1:8787) ─�
 
 ```bash
 git clone https://github.com/godisabug/flomo-web-mcp.git
-cd flomo-web-mcp/deploy/docker
+cd flomo-web-mcp
+git fetch origin refs/pull/40/head
+git switch --detach FETCH_HEAD
+cd deploy/docker
 cp .env.example .env
 chmod 600 .env
 openssl rand -hex 32   # 填到 OAUTH_CLIENT_SECRET

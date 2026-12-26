@@ -14,15 +14,28 @@ Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `fals
 
 ## Quick Start
 
-1. Get your `Authorization` value as described in [Getting Authorization](#getting-authorization).
-2. Add this to your MCP client configuration (no separate install needed; `npx` downloads and runs it):
+**The npm release 0.2.3 ignores the read-only flag and can write notes.** Until a compatible release is available, use this source build. Verify tool discovery before providing credentials.
+
+1. Run these commands in a fresh directory.
+
+   ```bash
+   git clone https://github.com/godisabug/flomo-web-mcp.git
+   cd flomo-web-mcp
+   git fetch origin refs/pull/40/head
+   git switch --detach FETCH_HEAD
+   npm ci
+   npm run build
+   npm run smoke:stdio -- --read-only
+   ```
+
+2. Check that the command succeeds and lists `get_sync_status` without `create_note`. Follow [Getting Authorization](#getting-authorization) and replace the path below with the absolute path of your build.
 
    ```json
    {
      "mcpServers": {
        "flomo": {
-         "command": "npx",
-         "args": ["-y", "flomo-web-mcp"],
+         "command": "node",
+         "args": ["/absolute/path/flomo-web-mcp/dist/index.js"],
          "env": {
            "FLOMO_READ_ONLY": "true",
            "FLOMO_AUTHORIZATION": "Bearer your-token-here"
@@ -30,12 +43,6 @@ Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `fals
        }
      }
    }
-   ```
-
-   With Claude Code, you can run this instead:
-
-   ```bash
-   claude mcp add flomo -e FLOMO_READ_ONLY=true -e FLOMO_AUTHORIZATION="Bearer your-token-here" -- npx -y flomo-web-mcp
    ```
 
 3. Restart the client and just ask, e.g. "Show me my recent flomo notes" or "Pick a random memo tagged #reading".
@@ -102,42 +109,7 @@ The Session Sync Cache lives only in the memory of the current server process, s
 
 ## Install
 
-### Run with npx (recommended)
-
-This is the [Quick Start](#quick-start) configuration. Nothing to install; `npx` uses the latest version on npm.
-
-### Install globally with npm
-
-```bash
-npm install -g flomo-web-mcp
-```
-
-Then set `command` to `flomo-web-mcp` and drop `args` in the client configuration:
-
-```json
-{
-  "mcpServers": {
-    "flomo": {
-      "command": "flomo-web-mcp",
-      "env": {
-        "FLOMO_READ_ONLY": "true",
-        "FLOMO_AUTHORIZATION": "Bearer your-token-here"
-      }
-    }
-  }
-}
-```
-
-### Run from source
-
-```bash
-git clone https://github.com/godisabug/flomo-web-mcp.git
-cd flomo-web-mcp
-npm install
-npm run build
-```
-
-In the client configuration, use `"command": "node"` with the absolute path of the build output in `args`, e.g. `["D:/Projects/flomo-web-mcp/dist/index.js"]`. Run `npm run verify` for the full local verification chain.
+Build and verify using [Quick Start](#quick-start). Repeat the read-only check after upgrading. Existing configurations keep their previous access.
 
 ## Configure
 
