@@ -652,3 +652,51 @@ it("accepts midnight at the end of a year but rejects a nonzero fraction at 24:0
     excludedInvalidTime: 1,
   });
 });
+
+it("keeps offline host lookups available before any successful sync", async () => {
+  const app = instance(true);
+  const memo = { slug: "local", content: "import", tags: [], url: "", createdAt: "", updatedAt: "" };
+  const syncAll = vi.fn().mockRejectedValue(new Error("offline"));
+  Object.assign(app.readClient, {
+    supportsSnapshotQueries: () => false,
+    syncAll,
+    searchSynced: async () => [memo],
+    getSyncedBySlug: async () => memo,
+  });
+  const client = await app.connect();
+  expect(await call(client, "search_notes", { ...historyScope, query: "import" })).toMatchObject({ items: [memo] });
+  expect(await call(client, "get_note", { ...historyScope, slug: "local" })).toMatchObject({ memo });
+  expect(syncAll).not.toHaveBeenCalled();
+});
+
+it("expires history cursors when coverage alone changes without a sync timestamp", async () => {
+  const app = instance(true);
+  const status = { synced: true, complete: false, totalCached: 2 };
+  Object.assign(app.readClient, {
+    supportsSnapshotQueries: () => true,
+    currentItems: undefined,
+    getSyncStatus: () => status,
+    syncAll: async () => status,
+    listSynced: async () =>
+      ["a", "b"].map((slug) => ({ slug, content: "import", tags: [], url: "", createdAt: "", updatedAt: "" })),
+  });
+  const client = await app.connect();
+  const args = { ...historyScope, limit: 1 };
+  const first = await call(client, "list_notes", args);
+  status.complete = true;
+  expect(await call(client, "list_notes", { ...args, cursor: first.page.nextCursor })).toMatchObject({
+    error: { code: "CURSOR_EXPIRED" },
+  });
+});
+
+it("does not infer missing update times from creation dates", async () => {
+  const client = await instance(true).connect();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page({ ...row("created"), updated_at: undefined })));
+  expect(await call(client, "list_notes", { projection: "metadata" })).toMatchObject({
+    items: [{ slug: "created", updatedAt: "" }],
+  });
+  expect(await call(client, "list_notes", { updatedFrom: "2024-01-01T00:00:00Z" })).toMatchObject({
+    items: [],
+    excludedInvalidTime: 1,
+  });
+});

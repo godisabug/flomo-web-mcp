@@ -23,6 +23,12 @@ function isCacheStale(status: SyncNotesStatus, now: number): boolean {
   return !status.synced || !Number.isFinite(syncedAt) || now - syncedAt > REFRESH_MAX_AGE_MS;
 }
 
+export function sameHistory(a: SyncNotesStatus, b: SyncNotesStatus): boolean {
+  return (
+    a.synced === b.synced && a.syncedAt === b.syncedAt && a.totalCached === b.totalCached && a.complete === b.complete
+  );
+}
+
 interface HistoryOptions {
   force?: boolean;
   now?: number;
@@ -34,7 +40,9 @@ export async function loadHistory(
   { force, now = Date.now(), read }: HistoryOptions = {},
 ): Promise<HistoryView> {
   let refresh: HistoryView["refresh"] = { attempted: false };
-  if (force ?? isCacheStale(client.getSyncStatus(), now)) {
+  // Legacy hosts own refresh policy for their search and single-note methods.
+  const hostLookup = read && client.supportsSnapshotQueries?.("all_synced_notes") !== true;
+  if (force ?? (!hostLookup && isCacheStale(client.getSyncStatus(), now))) {
     try {
       await client.syncAll();
       refresh = { attempted: true, ok: true, fallback: null };
@@ -52,12 +60,7 @@ export async function loadHistory(
     if (snapshot) return { items: snapshot, status, refresh };
     const items = await (read ? read() : client.listSynced());
     const after = client.getSyncStatus();
-    if (
-      status.synced === after.synced &&
-      status.syncedAt === after.syncedAt &&
-      status.totalCached === after.totalCached &&
-      status.complete === after.complete
-    ) {
+    if (sameHistory(status, after)) {
       return { items, status, refresh };
     }
   }

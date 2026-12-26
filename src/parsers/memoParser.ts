@@ -64,7 +64,7 @@ export function parseMemo(raw: unknown, baseUrl = "https://flomoapp.com", timezo
   const url = pickString(raw, ["url", "link", "share_url"]) ?? buildMemoUrl(baseUrl, slug);
   const createdAt = normalizeDate(raw.created_at ?? raw.createdAt ?? raw.created_time ?? raw.created, timezone) ?? "";
   const updated = raw.updated_at ?? raw.updatedAt ?? raw.updated_time ?? raw.modified_at ?? raw.modified;
-  const updatedAt = updated == null ? createdAt : (normalizeDate(updated, timezone) ?? "");
+  const updatedAt = normalizeDate(updated, timezone) ?? "";
   const files = extractMemoFiles(raw);
 
   return {

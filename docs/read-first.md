@@ -20,9 +20,9 @@ tags 支持父标签，tagMode 默认 any，all 要求全部匹配。excludeTags
 
 Use tags with tagMode any (default) or all. Parent tags include descendants. excludeTags wins before pagination.
 
-createdFrom / createdTo 与 updatedFrom / updatedTo 使用带时区的 ISO 8601 时间，含下界、不含上界，秒的小数部分最多三位。excludedInvalidTime 为因筛选时间不可解析而排除的匹配数。sortBy 选 createdAt（默认）或 updatedAt，order 选 asc 或 desc（默认），同时间按 slug 升序。
+createdFrom / createdTo 与 updatedFrom / updatedTo 使用带时区的 ISO 8601 时间，含下界、不含上界，秒的小数部分最多三位。excludedInvalidTime 为因筛选时间缺失或不可解析而排除的匹配数。缺失的更新时间返回空字符串。sortBy 选 createdAt（默认）或 updatedAt，order 选 asc 或 desc（默认），同时间按 slug 升序。
 
-Supply ISO 8601 timestamps with Z or an offset and at most three fractional second digits. From is inclusive and To exclusive for creation and update ranges. excludedInvalidTime counts matches skipped for invalid range timestamps. Sort by createdAt (default) or updatedAt in desc (default) or asc order, then slug ascending.
+Supply ISO 8601 timestamps with Z or an offset and at most three fractional second digits. From is inclusive and To exclusive for creation and update ranges. excludedInvalidTime counts matches skipped for missing or invalid range timestamps. Missing update times are returned as empty strings. Sort by createdAt (default) or updatedAt in desc (default) or asc order, then slug ascending.
 
 列表和搜索传 projection 为 metadata 时只返回 slug、标签、链接和创建及更新时间。用同一 scope 和 slug 调用 get_note 核对原文。full 为默认值。投影不会限制其他调用的权限。
 

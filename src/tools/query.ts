@@ -4,11 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { matchingMemos } from "../clients/flomoReadClient.js";
 import type { Memo } from "../models/memo.js";
-import type { FlomoReadClient } from "../types/flomo.js";
+import type { FlomoReadClient, SyncNotesStatus } from "../types/flomo.js";
 import { parseDateTimeInTimeZone } from "../utils/time.js";
 import { FlomoRequestError } from "../utils/errors.js";
 import { allSyncedNotesScope, limitSchema, recentNotesScope, scopeSchema, toPublicMemos } from "./common.js";
-import { loadHistory } from "./history.js";
+import { loadHistory, sameHistory } from "./history.js";
 
 const timestamp = z.iso
   .datetime({ offset: true })
@@ -44,7 +44,7 @@ interface Continuation {
   identity?: WeakRef<readonly Memo[]>;
   revision: string;
   refresh?: Awaited<ReturnType<typeof loadHistory>>["refresh"];
-  syncedAt?: string;
+  status: SyncNotesStatus;
 }
 
 // The remote adapter creates a server per request but keeps one read client.
@@ -102,11 +102,11 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   let prior: Continuation | undefined;
   let items: readonly Memo[];
   let refresh: Continuation["refresh"];
-  let status = client.getSyncStatus();
+  let status = { ...client.getSyncStatus() };
   if (cursor !== undefined) {
     const entry = pages.get(cursor);
     if (!entry || entry.key !== key) expired();
-    if (scope === "all_synced_notes" && entry.syncedAt !== status.syncedAt) expired();
+    if (scope === "all_synced_notes" && !sameHistory(entry.status, status)) expired();
     if (entry.identity) {
       const current = client.currentItems?.(scope);
       if (!current || entry.identity.deref() !== current) expired();
@@ -115,7 +115,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       items = await client.getRecentBatch();
     } else {
       ({ items, status } = await loadHistory(client, { force: false }));
-      if (entry.syncedAt !== status.syncedAt) expired();
+      if (!sameHistory(entry.status, status)) expired();
     }
     prior = entry;
     ({ offset, refresh } = entry);
@@ -135,7 +135,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       identity,
       revision: prior?.revision ?? fingerprint(items),
       refresh,
-      syncedAt: status.syncedAt,
+      status,
     });
     return token;
   }
@@ -203,14 +203,7 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
     if (client.supportsSnapshotQueries?.(scope) !== true) expired();
     if (prior.identity && client.currentItems?.(scope) !== items) expired();
     if (scope === "all_synced_notes") {
-      const latest = client.getSyncStatus();
-      if (
-        prior.syncedAt !== latest.syncedAt ||
-        latest.complete !== status.complete ||
-        latest.totalCached !== status.totalCached ||
-        !latest.synced
-      )
-        expired();
+      if (!sameHistory(prior.status, client.getSyncStatus())) expired();
     }
     if (fingerprint(items) !== prior.revision) expired();
   }
