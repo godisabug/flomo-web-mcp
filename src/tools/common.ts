@@ -1,7 +1,7 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Memo } from "../models/memo.js";
-import { toPublicError, WriteNotAppliedError } from "../utils/errors.js";
+import { MissingAuthorizationError, toPublicError, WriteNotAppliedError } from "../utils/errors.js";
 
 export type ToolResponse = CallToolResult;
 
@@ -87,7 +87,12 @@ export async function runJsonTool(
           ...detail,
           retryable: operation === "read" && ["RATE_LIMITED", "REQUEST_TIMEOUT"].includes(detail.code),
           ...(operation === "create"
-            ? { outcome: error instanceof WriteNotAppliedError ? "not_applied" : "unknown" }
+            ? {
+                outcome:
+                  error instanceof WriteNotAppliedError || error instanceof MissingAuthorizationError
+                    ? "not_applied"
+                    : "unknown",
+              }
             : {}),
         },
       },

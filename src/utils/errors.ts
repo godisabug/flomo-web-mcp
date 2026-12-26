@@ -34,6 +34,8 @@ export class FlomoRequestError extends FlomoError {
   }
 }
 
+export class MissingAuthorizationError extends FlomoAuthError {}
+
 export class WriteNotAppliedError extends FlomoRequestError {}
 
 export class FlomoParseError extends FlomoError {

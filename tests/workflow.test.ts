@@ -199,16 +199,14 @@ it("applies hierarchical any/all and exclusion before paging", async () => {
   const client = await instance(true).connect();
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValue(
-        page(
-          ...["#workshop", "#work/a #x #skip/b", "#work/b", "#work/c #x", "#x"].map((tags, i) => ({
-            ...row(String(i)),
-            content: "sample " + tags,
-          })),
-        ),
+    vi.fn().mockResolvedValue(
+      page(
+        ...["#workshop", "#work/a #x #skip/b", "#work/b", "#work/c #x", "#x"].map((tags, i) => ({
+          ...row(String(i)),
+          content: "sample " + tags,
+        })),
       ),
+    ),
   );
   const args = { tags: ["work", "#x"], excludeTags: ["skip"], limit: 1 };
   const first = await call(client, "list_notes", args);
@@ -227,17 +225,15 @@ it("applies hierarchical any/all and exclusion before paging", async () => {
 
 it("uses zoned half-open ranges and counts unparseable matches before paging", async () => {
   const client = await instance(true).connect();
-  const upstream = vi
-    .fn()
-    .mockResolvedValue(
-      page(
-        ...[undefined, 1704067200, 1704067201, 1704067202].map((created_at, i) => ({
-          ...row(String(i)),
-          created_at,
-          updated_at: 1710000100 - i,
-        })),
-      ),
-    );
+  const upstream = vi.fn().mockResolvedValue(
+    page(
+      ...[undefined, 1704067200, 1704067201, 1704067202].map((created_at, i) => ({
+        ...row(String(i)),
+        created_at,
+        updated_at: 1710000100 - i,
+      })),
+    ),
+  );
   vi.stubGlobal("fetch", upstream);
   const args = {
     createdFrom: "2024-01-01T08:00:00+08:00",
@@ -328,4 +324,45 @@ it("keeps random selection tied to the status captured before an overlapping com
     memo: { slug: "partial" },
     scope: { complete: false, syncedAt: first },
   });
+});
+
+it("supports recent pagination when the library host exposes snapshot identity only for history", async () => {
+  const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer synthetic" });
+  const shared = createFlomoClients(config);
+  const current = shared.readClient.currentItems!.bind(shared.readClient);
+  shared.readClient.currentItems = (scope) => (scope === "recent_notes" ? undefined : current(scope));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "partial", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(config, shared).connect(a);
+  await client.connect(b);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(row("a"), row("b"))));
+  const first = await call(client, "list_notes", { limit: 1 });
+  expect(await call(client, "list_notes", { limit: 1, cursor: first.page.nextCursor })).toMatchObject({
+    items: [{ slug: "b" }],
+    page: { hasMore: false },
+  });
+});
+
+it("rejects sub-millisecond range bounds before looking up notes", async () => {
+  const client = await instance(true).connect();
+  const upstream = vi.fn().mockResolvedValue(page());
+  vi.stubGlobal("fetch", upstream);
+  const result = await client.callTool({ name: "list_notes", arguments: { createdTo: "2024-01-01T00:00:00.0001Z" } });
+  expect(result.isError).toBe(true);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it("reports missing local credentials as not applied without contacting flomo", async () => {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "unconfigured", version: "1" });
+  clients.push(client);
+  await createFlomoMcpServer(loadEnv({})).connect(a);
+  await client.connect(b);
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+  expect(await call(client, "create_note", { content: "sample" })).toMatchObject({
+    error: { code: "AUTH_EXPIRED", outcome: "not_applied", retryable: false },
+  });
+  expect(upstream).not.toHaveBeenCalled();
 });

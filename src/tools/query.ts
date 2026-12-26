@@ -9,7 +9,10 @@ import { FlomoRequestError } from "../utils/errors.js";
 import { allSyncedNotesScope, limitSchema, recentNotesScope, scopeSchema, toPublicMemos } from "./common.js";
 import { loadHistory } from "./history.js";
 
-const timestamp = z.iso.datetime({ offset: true }).optional();
+const timestamp = z.iso
+  .datetime({ offset: true })
+  .refine((value) => !/\.\d{4}/u.test(value), "Use at most three fractional second digits.")
+  .optional();
 export const queryFields = {
   projection: z
     .enum(["metadata", "full"])
@@ -119,7 +122,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   function continueAt(offset: number) {
     const token = randomUUID();
     if (pages.size >= 256) pages.delete(pages.keys().next().value!);
-    const revision = client.currentItems ? new WeakRef(items) : fingerprint(items);
+    const revision = client.currentItems?.(scope) === items ? new WeakRef(items) : fingerprint(items);
     pages.set(token, { key, offset, revision, refresh, syncedAt: status.syncedAt });
     return token;
   }
