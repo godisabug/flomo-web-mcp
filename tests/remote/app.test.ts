@@ -1010,3 +1010,56 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
   },
   180000,
 );
+
+async function tool(client: Client, name: string, args = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  return JSON.parse((result.content as { text: string }[])[0].text);
+}
+
+it("shares overlapping syncs across OAuth grants and recovers the queue after failure", async () => {
+  await new Promise((resolve) => server.close(resolve));
+  await start({}, { ...flomo, authorization: "Bearer synthetic", readOnly: false });
+  const original = fetch;
+  const row = (slug: string) => ({ slug, content: "fixture", updated_at: 1710000000 });
+  const pending: Array<(response: Response) => void> = [];
+  let writes = 0;
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => {
+    if (!String(url).startsWith("https://flomoapp.com/")) return original(url, init);
+    if (init.method === "PUT") {
+      writes++;
+      return Response.json({ data: row("new") });
+    }
+    return new Promise<Response>((resolve) => pending.push(resolve));
+  });
+  const a = await remoteClient((await signIn()).access_token);
+  const b = await remoteClient((await signIn()).access_token);
+  const query = { scope: "all_synced_notes", query: "fixture" };
+  try {
+    const first = tool(a, "sync_notes");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const same = tool(b, "sync_notes");
+    expect(await tool(b, "create_note", { content: "fixture" })).toMatchObject({ ok: true });
+    expect(writes).toBe(1);
+    expect(await tool(a, "get_sync_status")).toMatchObject({ syncing: true, synced: false });
+    expect(pending).toHaveLength(1);
+    pending[0](Response.json({ data: [row("old")] }));
+    expect(await first).toMatchObject({ totalCached: 2 });
+    expect(await same).toEqual(await first);
+
+    const failed = tool(b, "sync_notes");
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    const queued = tool(a, "sync_notes", { full: true });
+    const slugs = async () => (await tool(a, "search_notes", query)).items.map((m: { slug: string }) => m.slug).sort();
+    expect(await slugs()).toEqual(["new", "old"]);
+    expect(pending).toHaveLength(2);
+    pending[1](new Response("", { status: 401 }));
+    expect(await failed).toMatchObject({ error: { code: "AUTH_EXPIRED" } });
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    expect(await slugs()).toEqual(["new", "old"]);
+    pending[2](Response.json({ data: [row("replacement")] }));
+    expect(await queued).toMatchObject({ totalCached: 1 });
+    expect(await slugs()).toEqual(["replacement"]);
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});
