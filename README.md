@@ -12,7 +12,7 @@
 
 新配置设置 `FLOMO_READ_ONLY=true`，本实例隐藏并拒绝创建。设为 `false` 可创建，旧配置未设置时保留写入。库使用布尔值 `readOnly`。
 
-已有 flomo PRO 或 MAX、希望直接连接 AI 应用时，可以先试[官方 MCP](https://help.flomoapp.com/advance/mcp/index.html)。本项目适合需要本地 stdio、库集成或自托管的用户。参见[能力对照与使用取舍](docs/official-mcp-comparison.md)。
+已有 flomo PRO 或 MAX、希望直接连接 AI 应用时，可以先试[官方 MCP](https://help.flomoapp.com/advance/mcp/index.html)。本项目适合需要本地 stdio、库集成或自托管的用户。参见[能力对照与使用取舍](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md)。
 
 ## 快速开始
 
@@ -23,8 +23,7 @@
    ```bash
    git clone https://github.com/godisabug/flomo-web-mcp.git
    cd flomo-web-mcp
-   git fetch origin refs/pull/40/head
-   git switch --detach FETCH_HEAD
+   git switch --detach edeed4e8e8f3834acd388c0a248f858020195bcc
    npm ci
    npm run build
    npm run smoke:stdio -- --read-only
@@ -52,7 +51,7 @@
 ## 功能
 
 - 查看最近 memo、按 `slug` 获取、关键词搜索、统计 tag、随机漫游和新建 memo。
-- `sync_notes` 把全部 memo 同步到当前会话的内存缓存，之后可以全库搜索、定位和随机漫游；再次同步只拉取变更的部分。
+- `sync_notes` 分批将 memo 同步到会话内存缓存。达到页数上限时，下次同步从中断处继续。
 - 保留 memo 的换行和列表结构，支持只有图片或附件的 memo。
 - 只读工具带有 `readOnlyHint` 标注，新建 memo 的 `create_note` 标注为写入操作，方便客户端决定是否需要你确认。
 
@@ -66,7 +65,7 @@
 | `get_note` | 按 `slug` 获取单条 memo；支持 `scope`，传入 `includeHtml: true` 时额外返回原始富文本 HTML。 |
 | `list_tags` | 列出 tag 及使用次数，按次数降序；支持 `scope`。 |
 | `sync_notes` | 同步 memo 到本地内存缓存，只返回同步统计；已有缓存时只拉取上次同步后的变更，`full: true` 强制全量重建。 |
-| `random_note` | 从全量同步缓存中随机返回一条；缓存不存在或超过 10 分钟时先刷新。支持 `tags`、`excludeTags` 和 `refresh`，刷新失败时回退当前会话缓存。 |
+| `random_note` | 从当前同步缓存中随机返回一条；缓存不存在或超过 10 分钟时先刷新。支持 `tags`、`excludeTags` 和 `refresh`，刷新失败时回退当前会话缓存。 |
 | `create_note` | 仅在允许写入时可见。新建 memo，可附带 `tags`。 |
 | `ping` | 检查 server 是否可用。 |
 
@@ -84,11 +83,11 @@
 
 用 `scope.complete` 判断覆盖范围，未读完时调用 `sync_notes`。列表和搜索支持 `projection: "metadata"`，再按需调用 `get_note`。有余页时保持条件不变，将 `page.nextCursor` 作为 `cursor` 传入。详见[读取、筛选和写入风险](docs/read-first.md)与[部署和实测范围](docs/operations.md)。
 
-首次同步从头开始读取 memo；之后再调用 `sync_notes`（包括 `random_note` 的自动刷新）只拉取上次同步之后新增、修改或删除的 memo，并合并进缓存。返回值中的 `mode` 为 `full` 或 `incremental`，`synced` 是本次新增或更新的数量，`removed` 是本次移除的已删除 memo 数量，`totalCached` 是缓存总数。
+首次同步从头开始读取 memo。完成全量同步后，再调用 `sync_notes`（包括 `random_note` 的自动刷新）只拉取上次同步之后新增、修改或删除的 memo，并合并进缓存。返回值中的 `mode` 为 `full` 或 `incremental`，`synced` 是本次新增或更新的数量，`removed` 是本次移除的已删除 memo 数量，`totalCached` 是缓存总数。
 
 `sync_notes` 支持 `pageSize`（最大 200）和 `maxPages`（最大 100）。如果达到页数上限，返回值中的 `complete` 为 `false`，再次调用会从中断处继续。返回值中的 `stopReason` 说明本次同步为什么停下：`end` 表示已读到末尾，`max_pages` 表示达到页数上限。如果 flomo 返回的分页无法继续读取（满页却缺少续读位置，或续读位置没有前进），同步会以 `PARSER_FAILED` 失败，原有缓存保持不变。缓存看起来不对时，可以传入 `full: true` 丢弃缓存重新同步。
 
-**隐私提示**：`tags` 和 `excludeTags` 只筛选本次随机回顾。客户端仍可更改筛选条件或通过其他工具读取笔记。当前版本无法按连接限制可读标签。
+**隐私提示**：`tags` 和 `excludeTags` 只筛选本次查询。客户端仍可更改筛选条件或通过其他工具读取笔记。当前版本无法按连接限制可读标签。
 
 `random_note` 可传入 `tags` 作为白名单、`excludeTags` 作为黑名单；父级 tag 会匹配其层级子 tag，黑名单优先。`refresh: true` 强制同步，`refresh: false` 始终使用现有缓存：
 
@@ -216,9 +215,9 @@ flowchart LR
 
 ## 开发计划
 
-开发优先支持找回、回顾和核对自己的笔记。保留创建功能，由用户决定是否保存以及保存什么。当前版本提供 `create_note`，计划让新部署默认只读，并简化 AI App 自定义连接器的接入。
+开发优先支持找回、回顾和核对自己的笔记。保留创建功能，由用户决定是否保存以及保存什么。主线的新部署模板已显式启用只读。下一步将验证发布包和 AI App 的实际接入体验。
 
-当前远程指南面向 Claude，ChatGPT 和 Gemini 的接入进度、自有服务器与无服务器用户的方案见[开发路线图](docs/roadmap.md)。
+当前远程指南面向 Claude，ChatGPT 和 Gemini 的接入进度、自有服务器与无服务器用户的方案见[开发路线图](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/roadmap.md)。
 
 ## 许可证
 

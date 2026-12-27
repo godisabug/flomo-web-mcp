@@ -8,11 +8,16 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ### Added
 
+- New setup examples and deployment templates explicitly set `FLOMO_READ_ONLY=true`. This hides and rejects `create_note` across stdio and remote MCP. Library hosts can set `readOnly: true`. Existing configurations without the flag retain write access. Published 0.2.3 ignores this setting.
+- `get_sync_status` reports cache state locally. Historical queries refresh missing or stale snapshots on demand. Check source coverage separately from result pagination and look for a stale-cache fallback after refresh errors.
+- List and search support snapshot cursors, time and tag filters, sorting and metadata projection. Restart the query on `CURSOR_EXPIRED`. See [Reading and saving](docs/read-first.md).
+- Create errors include an outcome. Check flomo before retrying an unknown outcome to avoid duplicates.
+- The remote connector adds opt-in ChatGPT callbacks, per-grant revocation, Docker setup checks and a Render template. See [Connector operations](docs/operations.md) for deployment and live validation status.
 - `sync_notes` results add `stopReason`: `end` when the sync read to the end, `max_pages` when it reached `maxPages`.
 
 ### Fixed
 
-- `sync_notes` and the refresh in `random_note` no longer report the cache as complete when flomo returns a full page without a position to continue from. That case, and a page whose position does not move forward, now fail with `PARSER_FAILED` and keep the existing cache. Short and empty pages still end the sync normally. This is a shared flomo core change and will be ported to `flomo-web-cli`.
+- `sync_notes` and the refresh in `random_note` no longer report the cache as complete when flomo returns a full page without a position to continue from. That case, and a page whose position does not move forward, now fail with `PARSER_FAILED` and keep the existing cache. Short and empty pages still end the sync normally. This is a shared flomo core change with equivalent cases in `flomo-web-cli` at `c469b71`.
 - A memo created with `create_note` while a sync is running is no longer dropped when that sync finishes. If flomo returns the same memo in that sync, flomo's version is kept. With the remote connector, where sessions share one Session Sync Cache, this could also happen when another session started the sync.
 
 ## 0.2.3

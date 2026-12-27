@@ -12,7 +12,7 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
 
 Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `false` to enable it. Existing setups without the flag retain writes. Library hosts can set the boolean `readOnly`.
 
-If you have flomo PRO or MAX and want a hosted connection, try the [official MCP service](https://help.flomoapp.com/advance/mcp/index.html). This independent project supports local stdio, library integration, and self-hosting. See the [comparison](docs/official-mcp-comparison.md) (in Chinese).
+If you have flomo PRO or MAX and want a hosted connection, try the [official MCP service](https://help.flomoapp.com/advance/mcp/index.html). This independent project supports local stdio, library integration, and self-hosting. See the [comparison](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md) (in Chinese).
 
 ## Quick Start
 
@@ -23,8 +23,7 @@ If you have flomo PRO or MAX and want a hosted connection, try the [official MCP
    ```bash
    git clone https://github.com/godisabug/flomo-web-mcp.git
    cd flomo-web-mcp
-   git fetch origin refs/pull/40/head
-   git switch --detach FETCH_HEAD
+   git switch --detach edeed4e8e8f3834acd388c0a248f858020195bcc
    npm ci
    npm run build
    npm run smoke:stdio -- --read-only
@@ -52,7 +51,7 @@ If you have flomo PRO or MAX and want a hosted connection, try the [official MCP
 ## Features
 
 - List recent memos, get a memo by `slug`, search by keyword, count tags, randomly roam, and create memos.
-- `sync_notes` syncs every memo into an in-memory cache for the current session, enabling full-archive search, lookup, and random selection; later syncs fetch only what changed.
+- `sync_notes` loads memos into the session cache in batches. If it reaches the page limit, the next sync resumes where it stopped.
 - Keeps memo line breaks and list structure, and supports image-only and attachment-only memos.
 - Read-only tools carry the `readOnlyHint` annotation and `create_note` is marked as a write, so clients can decide when to ask for confirmation.
 
@@ -84,11 +83,11 @@ List, search, lookup and tag counts default to recent memos. For history, pass t
 
 Check `scope.complete` and use `sync_notes` for partial coverage. List and search support `projection: "metadata"` before a selective `get_note`. Pass `page.nextCursor` as `cursor` with unchanged arguments. See [filters and write outcomes](docs/read-first.md) and [deployment and verification](docs/operations.md).
 
-The first sync starts at the beginning of the memo history. Later `sync_notes` calls, including `random_note`'s automatic refresh, fetch only memos created, edited, or deleted since the last sync and merge them into the cache. The result's `mode` is `full` or `incremental`; `synced` counts memos added or updated by this run, `removed` counts deleted memos removed from the cache, and `totalCached` is the cache size.
+The first sync starts at the beginning of the memo history. After full coverage is reached, subsequent `sync_notes` calls, including `random_note`'s automatic refresh, fetch only memos created, edited, or deleted since the last sync and merge them into the cache. The result's `mode` is `full` or `incremental`; `synced` counts memos added or updated by this run, `removed` counts deleted memos removed from the cache, and `totalCached` is the cache size.
 
 `sync_notes` accepts `pageSize` (max 200) and `maxPages` (max 100). If the page limit is reached, `complete` is `false` and the next call resumes where it stopped. The result's `stopReason` says why the sync stopped: `end` when it read to the end, `max_pages` when it reached the page limit. If flomo returns a page the sync cannot continue from (a full page without a position to continue from, or one that does not move forward), the sync fails with `PARSER_FAILED` and the existing cache is kept. If the cache looks wrong, pass `full: true` to discard it and sync again.
 
-**Privacy** — `tags` and `excludeTags` filter a single random selection. Clients can change these filters or read memos through other tools. The current release cannot restrict tag access per connection.
+**Privacy** — `tags` and `excludeTags` filter a single request. Clients can change these filters or read memos through other tools. The current release cannot restrict tag access per connection.
 
 `random_note` accepts `tags` as an allowlist and `excludeTags` as a blocklist; a parent tag matches its hierarchical child tags, and the blocklist wins. `refresh: true` forces a sync and `refresh: false` always uses the existing cache:
 
@@ -216,9 +215,9 @@ Both share the same flomo access logic (request signing, memo parsing, time hand
 
 ## Development
 
-Development prioritizes finding, revisiting, and verifying your own memos. You decide what to save and when. The current release includes `create_note`. We plan to make new deployments read-only by default while keeping creation available as an option.
+Development prioritizes finding, revisiting, and verifying your own memos. You decide what to save and when. New deployment templates on main explicitly enable read-only mode. Next we will verify the packaged build and test it in AI apps.
 
-The current remote guide covers Claude. See the [roadmap](docs/roadmap.md) (in Chinese) for ChatGPT and Gemini compatibility plans and simpler deployment options with or without your own server.
+The current remote guide covers Claude. See the [roadmap](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/roadmap.md) (in Chinese) for ChatGPT and Gemini compatibility plans and simpler deployment options with or without your own server.
 
 ## License
 

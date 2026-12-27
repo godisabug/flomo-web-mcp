@@ -1,24 +1,24 @@
 # 如何选择 flomo 官方 MCP 和 flomo-web-mcp
 
-核对日期为 2026-12-26。本项目由第三方独立维护。对照依据是 flomo 公开文档、本仓 v0.2.3 和开发分支 `9decccd`。本次未登录官方 MCP 做工具发现或调用测试。下文的“未列出”仅指官方 MCP 公开清单，不能推断服务端不支持，也不代表 flomo App 没有这项功能。
+官方文档核对日期为 2026-12-26。本项目由第三方独立维护。对照依据是 flomo 公开文档、本仓 v0.2.3 和2026-12-27 主线 `edeed4e`（下表项目能力按主线描述）。本次未登录官方 MCP 做工具发现或调用测试。下文的“未列出”仅指官方 MCP 公开清单，不能推断服务端不支持，也不代表 flomo App 没有这项功能。
 
 ## 先看使用场景
 
 - **希望直接在 AI App 中使用，尽量少维护**：已有相应会员权益时，优先尝试[官方 MCP](https://help.flomoapp.com/advance/mcp/index.html)。官方托管服务支持 OAuth 和个人 Token，无需自行部署。按[会员说明](https://help.flomoapp.com/membership/pro.html)，PRO 和 MAX 包含 MCP，读取 AI 记忆档案需要 MAX。
 - **希望自己控制运行环境、接入本地脚本或定制读取行为**：本项目提供 stdio、TypeScript 库和自部署远程服务。用户需保管 flomo Web 会话并承担内部接口变动、登录态失效和部署维护成本。远程连接器的 OAuth 只管理客户端访问本实例的权限，无法替代 flomo Web 登录。
-- **要求技术上禁止创建笔记**：本项目 v0.2.3 仍提供创建工具。服务端强制只读列入下一轮开发。只读也允许笔记内容流向调用方，选择云端 AI 时仍应评估数据范围和服务商的数据政策。
+- **要求技术上禁止创建笔记**：本项目 v0.2.3 仍提供创建工具。请按[快速开始](../README.md#快速开始)构建主线源码并显式启用只读。只读也允许笔记内容流向调用方，选择云端 AI 时仍应评估数据范围和服务商的数据政策。
 
 ## 公开能力对照
 
 | 需求 | 官方 MCP 已公开的能力 | 本项目现状与投入建议 |
 | --- | --- | --- |
-| 跨应用连接 | [OAuth](https://help.flomoapp.com/advance/mcp/oauth.html)、[个人 Token](https://help.flomoapp.com/advance/mcp/token.html)，覆盖 [ChatGPT 网页版](https://help.flomoapp.com/advance/mcp/connect-chatgpt-web.html)、[Claude](https://help.flomoapp.com/advance/mcp/connect-claude.html) 等 | 现有远程 OAuth 固定 Claude 回调。ChatGPT 待适配。多端兼容是使用前提，优先验证同一套读取行为 |
-| 搜索和原文 | `memo_search` 支持关键词、标签、时间范围及语义搜索，`memo_batch_get` 批量取全文，`memo_recommended` 推荐相关记录 | 已有关键词搜索、单条原文和最近列表。补时间与标签筛选，优先解决可连续遍历和按需取原文，暂缓自建语义索引 |
+| 跨应用连接 | [OAuth](https://help.flomoapp.com/advance/mcp/oauth.html)、[个人 Token](https://help.flomoapp.com/advance/mcp/token.html)，覆盖 [ChatGPT 网页版](https://help.flomoapp.com/advance/mcp/connect-chatgpt-web.html)、[Claude](https://help.flomoapp.com/advance/mcp/connect-claude.html) 等 | 远程 OAuth 支持 Claude 和单独启用的 ChatGPT 回调。真实 App 兼容性待验证 |
+| 搜索和原文 | `memo_search` 支持关键词、标签、时间范围及语义搜索，`memo_batch_get` 批量取全文，`memo_recommended` 推荐相关记录 | 支持关键词搜索、单条原文、时间与标签筛选和游标分页，暂缓自建语义索引 |
 | 标签与写入 | `tag_tree`、`tag_search`、`tag_rename`，以及 `memo_create`、`memo_update` | 保留标签计数和可选单条创建。优先保证只读实例零写入，暂不扩展批量修改 |
 | 个人化与回顾 | `memory_user`、`memory_context` 提供已生成的画像与记忆档案。[官方 Skill](https://help.flomoapp.com/advance/mcp/skill.html) 还提供保存偏好和“昨日回声” | 上层负责分析。本项目提供可回查的原文及带标签包含、排除和失败回退的 [random_note](../src/tools/randomNote.ts)。官方 MCP 清单未列出独立随机工具 |
-| 同步和覆盖范围 | 清单未列出独立同步状态工具。搜索结果的稳定分页、快照变化和部分覆盖语义待核实 | 已有会话缓存、增量同步、`complete` 和 `syncedAt`。分支新增 `stopReason`。列表及搜索的结果分页尚未实现 |
-| 写入限制 | 总览说明调用确认受 AI 工具权限设置影响。能否由官方服务端为单个连接强制只读待核实 | 计划让新模板显式启用只读，在工具发现和执行两层落实，保留旧配置兼容性 |
-| 读取范围 | 官方公开的标签和时间查询用于选择结果。能否为每个连接设置不可放宽的标签权限待核实 | 当前 `excludeTags` 只筛选随机回顾。拟先支持按需获取元数据，再评估服务端按连接限制读取范围 |
+| 同步和覆盖范围 | 清单未列出独立同步状态工具。搜索结果的稳定分页、快照变化和部分覆盖语义待核实 | 支持按需同步和 `get_sync_status`。用 `scope.complete` 判断覆盖范围，用 `page.hasMore` 判断匹配项是否翻完 |
+| 写入限制 | 总览说明调用确认受 AI 工具权限设置影响。能否由官方服务端为单个连接强制只读待核实 | 新模板显式启用只读，隐藏并拒绝创建工具。旧配置未设置开关时保留写入 |
+| 读取范围 | 官方公开的标签和时间查询用于选择结果。能否为每个连接设置不可放宽的标签权限待核实 | 标签与元数据投影只影响单次查询。[按连接限制读取](read-isolation.md)暂缓 |
 
 ## 如何决定开发投入
 

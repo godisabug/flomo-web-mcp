@@ -37,8 +37,7 @@ Claude ──HTTPS──> 反向代理(443) ──> gateway(127.0.0.1:8787) ─�
 ```bash
 git clone https://github.com/godisabug/flomo-web-mcp.git
 cd flomo-web-mcp
-git fetch origin refs/pull/40/head
-git switch --detach FETCH_HEAD
+git switch --detach edeed4e8e8f3834acd388c0a248f858020195bcc
 cd deploy/docker
 cp .env.example .env
 chmod 600 .env
@@ -120,7 +119,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的域名/mcp   # 40
 - **flomo 登录态过期**（工具返回 `AUTH_EXPIRED`）：改 `.env` 里的 `FLOMO_AUTHORIZATION`，`docker compose up -d`。Claude 那边不用动。
 - **作废所有 token**：换 `OAUTH_CLIENT_SECRET` 并 `docker compose up -d --force-recreate server`。Claude 自己注册的客户端也会失效，需要删掉连接器重新添加。只想让所有设备重新授权、保留已注册的客户端时，`docker compose down` 后删掉数据卷 `state`（`docker volume rm docker_state`，名字以 `docker volume ls` 为准）再 `docker compose up -d`。
 - **换连接密码**：改 `OAUTH_APPROVAL_PASSWORD` 并 `docker compose up -d --force-recreate server`。已经连上的不受影响。
-- **更新试用版本**。上面的安装步骤使用分离的 HEAD。在 `deploy/docker` 目录中执行 `git fetch origin refs/pull/40/head && git switch --detach FETCH_HEAD && docker compose up -d --build --remove-orphans`。
+- **更新源码部署**。上面的安装步骤固定了主线提交。先备份配置并记录当前提交。在 `deploy/docker` 目录执行 `git fetch origin main`，用 `git switch --detach <已核验的提交哈希>` 切换版本，再执行 `docker compose up -d --build --remove-orphans`。保留状态卷，复查只读工具列表和登录刷新。
 - **看日志**：`docker compose logs -f`。日志不包含 token 和笔记内容。
 
 ## 卸载
