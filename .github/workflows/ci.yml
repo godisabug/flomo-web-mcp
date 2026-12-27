@@ -70,7 +70,13 @@ jobs:
           node-version: "22.x"
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
-      - name: Start a disposable connector with a synthetic upstream
+      - name: Check out the read-only baseline for the upgrade test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: edeed4e8e8f3834acd388c0a248f858020195bcc
+          path: .github/upgrade-from
+          persist-credentials: false
+      - name: Build both images and start the baseline in a disposable project
         working-directory: deploy/docker
         run: |
           set -eu
@@ -78,7 +84,6 @@ jobs:
           cat >.env <<'SETTINGS'
           PUBLIC_URL=http://localhost
           FLOMO_BASE_URL=http://127.0.0.1:8999
-          FLOMO_AUTHORIZATION=synthetic
           FLOMO_READ_ONLY=true
           OAUTH_CLIENT_ID=test-client
           SETTINGS
@@ -87,7 +92,10 @@ jobs:
           printf "OAUTH_CLIENT_SECRET=%s\n" "$secret" >>.env
           printf "FLOMO_TEST_SECRET=%s\n" "$secret" >>"$GITHUB_ENV"
           docker compose build server
-          docker compose up -d --wait --wait-timeout 90 --no-build --pull never
+          previous="$RUNNER_TEMP/upgrade-from"
+          mv ../../.github/upgrade-from "$previous"
+          docker build -t flomo-ci-previous:local -f "$previous/deploy/docker/Dockerfile" "$previous"
+          CI_CONNECTOR_IMAGE=flomo-ci-previous:local docker compose up -d --wait --wait-timeout 90 --no-build --pull never
       - name: Check container access and login recovery
         run: npm test -- tests/remote/app.test.ts -t "Compose gateway"
         env:
@@ -96,4 +104,8 @@ jobs:
         if: always()
         working-directory: deploy/docker
         run: |
-          if [[ -f .env ]]; then docker compose down --volumes; fi
+          if [[ -f .env ]]; then
+            docker compose down --volumes
+            test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+            test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+          fi

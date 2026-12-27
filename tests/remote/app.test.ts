@@ -1012,33 +1012,69 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
       );
       expect(signed.status).toBe(200);
       const first = (await signed.json()) as { access_token: string; refresh_token: string };
-      // The loopback fixture lives inside the disposable server and dies on recreation.
-      const verifyColdRead = async (access: string) => {
+      // Only this CI override changes the synthetic Web credential. Keep the OAuth secret and volume.
+      const recreate = async (credential: "expired" | "renewed") => {
+        await exec("docker", ["compose", "up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never"], {
+          cwd: "deploy/docker",
+          timeout: 120000,
+          env: { ...process.env, CI_WEB_CREDENTIAL: credential },
+        });
+      };
+      const rotate = async (refreshToken: string) => {
+        const response = await token({ grant_type: "refresh_token", refresh_token: refreshToken }, secret);
+        expect(response.status).toBe(200);
+        return await response.json() as { access_token: string; refresh_token: string };
+      };
+      // The loopback upstream disappears on recreation. Never print request headers or payloads.
+      const verifyColdRead = async (access: string, stage: "previous" | "expired" | "renewed") => {
+        const image = await compose("exec", "-T", "server", "node", "-p", "require('./package.json').version");
+        expect(image.stdout.trim()).toBe(stage === "previous" ? "0.2.3" : JSON.parse(readFileSync("package.json", "utf8")).version);
         await compose("exec", "-d", "server", "node", "-e", `
+          let writes = 0;
+          const expected = process.argv[1] === "previous" ? "synthetic" : "renewed";
           require("node:http").createServer((req,res) => {
-            if (req.method !== "GET") return res.writeHead(405).end();
+            if (req.method !== "GET") { writes++; return res.writeHead(405).end(); }
+            if (req.url === "/checks") return res.end(JSON.stringify({writes}));
+            if (req.headers.authorization !== "Bearer " + expected) return res.writeHead(401).end();
             res.end(JSON.stringify({data:[{slug:"compose-fixture",content:"sample",updated_at:1710000000}]}));
           }).listen(8999,"127.0.0.1");
-        `);
-        await vi.waitFor(() => compose("exec", "-T", "server", "node", "-e",
-          'fetch("http://127.0.0.1:8999/").then(r => r.json())'), { timeout: 10000, interval: 250 });
+        `, stage);
+        const checks = () => compose("exec", "-T", "server", "node", "-e",
+          'fetch("http://127.0.0.1:8999/checks").then(r => r.json()).then(({writes}) => process.exitCode = writes ? 1 : 0)');
+        await vi.waitFor(checks, { timeout: 10000, interval: 250 });
         const client = await remoteClient(access);
         try {
           expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
           expect(await tool(client, "get_sync_status")).toMatchObject({ synced: false, totalCached: 0 });
-          const result = await tool(client, "search_notes", { scope: "all_synced_notes", query: "sample" });
-          expect(result.items?.map((item: { slug: string }) => item.slug)).toEqual(["compose-fixture"]);
-          expect(await tool(client, "get_sync_status")).toMatchObject({ synced: true, totalCached: 1 });
+          const args = { scope: "all_synced_notes", query: "sample" };
+          if (stage === "expired") {
+            expect((await tool(client, "search_notes", args, true)).error.code).toBe("AUTH_EXPIRED");
+            expect(await tool(client, "get_sync_status")).toMatchObject({ synced: false, totalCached: 0 });
+          } else {
+            const result = await tool(client, "search_notes", args);
+            expect(result.items?.map((item: { slug: string }) => item.slug)).toEqual(["compose-fixture"]);
+            expect(await tool(client, "get_sync_status")).toMatchObject({ synced: true, totalCached: 1 });
+          }
+          expect((await client.callTool({ name: "create_note", arguments: { content: "fixture" } })).isError).toBe(true);
+          await checks();
         } finally {
           await client.close();
         }
       };
-      await verifyColdRead(first.access_token);
-      await compose("up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never");
-      const response = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token }, secret);
-      expect(response.status).toBe(200);
-      const renewed = (await response.json()) as { access_token: string };
-      await verifyColdRead(renewed.access_token);
+      await verifyColdRead(first.access_token, "previous");
+      await recreate("expired");
+      const second = await rotate(first.refresh_token);
+      await verifyColdRead(second.access_token, "expired");
+      await recreate("renewed");
+      const third = await rotate(second.refresh_token);
+      await verifyColdRead(third.access_token, "renewed");
+      const revoked = await fetch(base + "/revoke", {
+        method: "POST",
+        body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: secret, token: third.refresh_token }),
+      });
+      expect(revoked.status).toBe(200);
+      expect((await callMcp(third.access_token)).status).toBe(401);
+      expect((await token({ grant_type: "refresh_token", refresh_token: third.refresh_token }, secret)).status).toBe(400);
     } finally {
       base = localBase;
     }
@@ -1098,4 +1134,85 @@ it("shares overlapping syncs across OAuth grants and recovers the queue after fa
   } finally {
     await Promise.all([a.close(), b.close()]);
   }
+});
+
+it("restores both registered apps and keeps the other app reading after either revocation", async ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), "two-apps-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const env = {
+    STATE_FILE: join(dir, "state.json"),
+    OAUTH_APPROVAL_PASSWORD: APPROVAL_PASSWORD,
+    OAUTH_CHATGPT: "true",
+  };
+  const original = fetch;
+  let writes = 0;
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => {
+    if (!String(url).startsWith("https://flomoapp.com/")) return original(url, init);
+    if ((init.method ?? "GET") !== "GET") writes++;
+    return Response.json({ data: [{ slug: "shared-fixture", content: "sample", updated_at: 1710000000 }] });
+  });
+  await restartReadOnly(env);
+
+  async function connectApp(redirect_uri: string) {
+    const { client_id } = await register(redirect_uri);
+    const post = (path: string, params: Record<string, string>) =>
+      fetch(base + path, { method: "POST", body: new URLSearchParams({ client_id, ...params }) });
+    const exchange = async (params: Record<string, string>) => {
+      const response = await post("/token", params);
+      expect(response.status).toBe(200);
+      return await response.json() as { access_token: string; refresh_token: string };
+    };
+    const login = async () => {
+      const { challenge, verifier } = pkce();
+      const response = await approve(client_id, challenge, APPROVAL_PASSWORD, {}, redirect_uri);
+      expect(response.status).toBe(302);
+      const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+      return exchange({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri });
+    };
+    let tokens = await login();
+    return {
+      async read() {
+        const client = await remoteClient(tokens.access_token);
+        try {
+          const names = (await client.listTools()).tools.map(t => t.name);
+          expect(names).toHaveLength(8);
+          expect(names).not.toContain("create_note");
+          const result = await tool(client, "list_notes", { scope: "all_synced_notes", projection: "metadata" });
+          expect(result.items.map((m: { slug: string }) => m.slug)).toEqual(["shared-fixture"]);
+        } finally {
+          await client.close();
+        }
+      },
+      async renew() {
+        tokens = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+      },
+      async revoke() {
+        expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
+        expect((await callMcp(tokens.access_token)).status).toBe(401);
+        expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
+      },
+      async reconnect() {
+        tokens = await login();
+      },
+    };
+  }
+
+  const claude = await connectApp(CLAUDE_REDIRECT_URI);
+  await claude.read();
+  const chat = await connectApp("https://chatgpt.com/connector_platform_oauth_redirect");
+  await chat.read();
+  await restartReadOnly(env);
+  for (const app of [claude, chat]) {
+    await app.renew();
+    await app.read();
+  }
+  for (const [removed, retained] of [[claude, chat], [chat, claude]]) {
+    await removed.revoke();
+    await restartReadOnly(env);
+    await retained.renew();
+    await retained.read();
+    await removed.reconnect();
+    await removed.read();
+  }
+  expect(writes).toBe(0);
 });
