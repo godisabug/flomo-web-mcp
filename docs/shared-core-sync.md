@@ -10,7 +10,7 @@ In 0.2.0 the shared behavior changes (timezone-aware date and sync-cursor parsin
 
 ## Shared Core release candidate (#42)
 
-The 0.3.0 candidates are [CLI 9e53073](https://github.com/godisabug/flomo-web-cli/commit/9e5307337dd8f0dc9fbf1cdbfda0205e10683f74) and MCP a068fae. Both require Node.js 22.12.0 or newer. See the [candidate checks](acceptance-0002.md) and [CLI regression cases](https://github.com/godisabug/flomo-web-cli/blob/9e5307337dd8f0dc9fbf1cdbfda0205e10683f74/tests/readClient.test.ts).
+The 0.3.0 candidates are [CLI c232d65](https://github.com/godisabug/flomo-web-cli/commit/c232d654e6b5d0400178aa4d5af2124f3a6bac49) and MCP bc2a4bb. Both require Node.js 22.12.0 or newer. See the [candidate checks](acceptance-0002.md) and [CLI regression cases](https://github.com/godisabug/flomo-web-cli/blob/c232d654e6b5d0400178aa4d5af2124f3a6bac49/tests/readClient.test.ts).
 
 - A short page ends the walk. A page budget yields `max_pages`. A missing or previously visited cursor on a full page fails with `PARSER_FAILED` without replacing the committed cache. Repeated timestamps with distinct slugs and decreasing timestamps remain valid.
 - Epoch strings in seconds or milliseconds become ISO dates. Missing or invalid update times stay empty.
