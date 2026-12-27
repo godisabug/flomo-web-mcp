@@ -15,7 +15,7 @@ if grep -Ev '^package/\.env\.example$' "$stage/files" | grep -E '/(\.env([./]|$)
 fi
 
 # Resolve both the SDK and the library outside the checkout.
-cp .github/scripts/installed.mjs "$stage/"
+cp tests/installed.mjs "$stage/"
 (
   cd "$stage"
   echo '{"private":true}' > package.json

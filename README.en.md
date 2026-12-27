@@ -16,7 +16,7 @@ If you have flomo PRO or MAX and want a hosted connection, try the [official MCP
 
 ## Quick Start
 
-**The npm release 0.2.3 ignores the read-only flag and can write notes.** Until a compatible release is available, use this source build. Verify tool discovery before providing credentials.
+**The npm release 0.2.3 ignores the read-only flag and can write notes.** Until a compatible release is available, use this source build. Verify tool discovery before providing credentials. Read-only access still covers the entire account. If verification fails, stop before supplying real credentials.
 
 1. Run these commands in a fresh directory.
 

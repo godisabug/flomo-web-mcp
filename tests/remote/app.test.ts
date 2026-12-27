@@ -855,11 +855,7 @@ it.each(["automatic", "explicit"])("reviews three years over stdio and OAuth wit
     const remote = await remoteClient((await signIn()).access_token);
     try {
       for (const client of [local, remote]) {
-        const call = async (name: string, args: Record<string, unknown>) => {
-          const result = await client.callTool({ name, arguments: args });
-          expect(result.isError).toBeFalsy();
-          return JSON.parse((result.content as { text: string }[])[0].text);
-        };
+        const call = (name: string, args: Record<string, unknown>) => tool(client, name, args);
         expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
         const scope = "all_synced_notes";
         positions.length = 0;
@@ -950,26 +946,22 @@ it("documents the current isolation gap between two grants on the same account",
   const owner = await remoteClient((await signIn()).access_token);
   const limited = await remoteClient((await signIn()).access_token);
   const scope = "all_synced_notes";
-  const read = async (client: Client, name: string, args = {}) => {
-    const result = await client.callTool({ name, arguments: args });
-    return JSON.parse((result.content as { text: string }[])[0].text);
-  };
   try {
-    const first = await read(owner, "list_notes", { scope, limit: 1 });
-    expect((await read(limited, "search_notes", { scope, query: "demo", tags: ["public"] })).items).toHaveLength(1);
-    expect((await read(limited, "get_sync_status")).totalCached).toBe(2);
-    expect((await read(limited, "list_tags", { scope })).tags).toContainEqual({ tag: "#restricted", count: 1 });
-    expect((await read(limited, "random_note", { refresh: false, tags: ["restricted"] })).memo.slug).toBe("hidden");
-    expect((await read(limited, "get_note", { scope, slug: "hidden" })).memo.content).toContain("#restricted");
+    const first = await tool(owner, "list_notes", { scope, limit: 1 });
+    expect((await tool(limited, "search_notes", { scope, query: "demo", tags: ["public"] })).items).toHaveLength(1);
+    expect((await tool(limited, "get_sync_status")).totalCached).toBe(2);
+    expect((await tool(limited, "list_tags", { scope })).tags).toContainEqual({ tag: "#restricted", count: 1 });
+    expect((await tool(limited, "random_note", { refresh: false, tags: ["restricted"] })).memo.slug).toBe("hidden");
+    expect((await tool(limited, "get_note", { scope, slug: "hidden" })).memo.content).toContain("#restricted");
     const resume = { scope, limit: 1, cursor: first.page.nextCursor };
-    expect((await read(limited, "list_notes", resume)).items[0].slug).toBe("hidden");
+    expect((await tool(limited, "list_notes", resume)).items[0].slug).toBe("hidden");
     expect((await callMcp("unknown")).status).toBe(401);
-    await read(owner, "sync_notes");
-    expect((await read(limited, "list_notes", resume)).error.code).toBe("CURSOR_EXPIRED");
+    await tool(owner, "sync_notes");
+    expect((await tool(limited, "list_notes", resume, true)).error.code).toBe("CURSOR_EXPIRED");
     vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) =>
       String(url).startsWith("https://flomoapp.com/") ? new Response("", { status: 401 }) : original(url, init),
     );
-    const fallback = await read(limited, "random_note", { refresh: true, tags: ["restricted"] });
+    const fallback = await tool(limited, "random_note", { refresh: true, tags: ["restricted"] });
     expect(fallback.refresh.fallback).toBe("session_sync_cache");
     expect(fallback.memo.slug).toBe("hidden");
   } finally {
@@ -1054,8 +1046,9 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
   180000,
 );
 
-async function tool(client: Client, name: string, args = {}) {
+async function tool(client: Client, name: string, args = {}, expectError = false) {
   const result = await client.callTool({ name, arguments: args });
+  expect(Boolean(result.isError), name).toBe(expectError);
   return JSON.parse((result.content as { text: string }[])[0].text);
 }
 
@@ -1089,7 +1082,7 @@ it("shares overlapping syncs across OAuth grants and recovers the queue after fa
     expect(await first).toMatchObject({ totalCached: 2 });
     expect(await same).toEqual(await first);
 
-    const failed = tool(b, "sync_notes");
+    const failed = tool(b, "sync_notes", {}, true);
     await vi.waitFor(() => expect(pending).toHaveLength(2));
     const queued = tool(a, "sync_notes", { full: true });
     const slugs = async () => (await tool(a, "search_notes", query)).items.map((m: { slug: string }) => m.slug).sort();
