@@ -6,6 +6,10 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Starting with 0.3.0, both stdio and remote servers require Node.js 22.12.0 or newer. Upgrade the runtime used by your MCP client before updating. Keep existing write settings or explicitly set `FLOMO_READ_ONLY=true` and verify that only eight tools appear before supplying credentials. Published 0.2.3 cannot enforce read-only access.
+
 ### Added
 
 - New setup examples and deployment templates explicitly set `FLOMO_READ_ONLY=true`. This hides and rejects `create_note` across stdio and remote MCP. Library hosts can set `readOnly: true`. Existing configurations without the flag retain write access. Published 0.2.3 ignores this setting.

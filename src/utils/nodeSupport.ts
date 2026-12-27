@@ -1,7 +1,7 @@
 /** Minimum Node.js version from 0.3.0 on; Node.js 20 reached end-of-life in April 2026. */
-export const NEXT_MINIMUM_NODE_VERSION = "22.12.0";
+export const MINIMUM_NODE_VERSION = "22.12.0";
 
-export function isNodeVersionDeprecated(version: string = process.versions.node): boolean {
+export function isUnsupportedNodeVersion(version: string = process.versions.node): boolean {
   const match = /^v?(\d+)\.(\d+)/.exec(version);
   if (!match) {
     return false;

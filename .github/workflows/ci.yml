@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         # The package minimum and supported Node.js LTS release lines.
-        node-version: ["20.19.0", "22.x", "24.x", "26.x"]
+        node-version: ["22.12.0", "22.x", "24.x", "26.x"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

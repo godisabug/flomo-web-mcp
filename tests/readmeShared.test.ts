@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 // flomo-web-mcp. If you change one, apply the same change in the other repository and
 // update both fingerprints below.
 const sharedFingerprints = {
-  "README.md": "2e16e421be22000b908177a769380723e3bf5055af856cdd73d704bdf99f8874",
-  "README.en.md": "04eeb354cfa58a82b630f81914ed82813f7dfd74b0a8fa36fb1e17e0fdf93536"
+  "README.md": "b89291cc27dd2e2aa011724af4b73b0639ae3799e1c09c6055361464d075d3fd",
+  "README.en.md": "2bec2d480025f1531dc1767198aa9e3bd1c1ec5aa4639c3c758e05fde5d04e1c"
 };
 
 function sharedSections(readme: string): string[] {
