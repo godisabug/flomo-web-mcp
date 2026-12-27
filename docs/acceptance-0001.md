@@ -1,5 +1,7 @@
 # 第一阶段验收记录与 0.3.0 发布缺口
 
+最新进展见[0.3.0 候选包验收记录](acceptance-0002.md)。下文保留第一阶段核对时的状态。
+
 2026-12-27 核对 [#41](https://github.com/godisabug/flomo-web-mcp/issues/41) 下 #42–#57 的公开验收条件。主线为 `edeed4e`，本地整理分支为 `b1302ee`。下表是关闭建议，GitHub 上的 16 项均仍开放。后续任务见[规格 0002](specs/0002-release-and-app-validation.md)及 [#60](https://github.com/godisabug/flomo-web-mcp/issues/60)。
 
 ## 验收建议
