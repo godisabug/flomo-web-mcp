@@ -4,6 +4,12 @@
 
 Check Web access, custom MCP availability, plan and admin permissions first. Hosting, domain, disk and App fees may apply. The host holds Web credentials, contacts flomo and sends results to the App. Use a synthetic-only account for testing. Read-only access covers the whole account.
 
+## Cloudflare Workers Free
+
+没有服务器且需要远程连接时，先看[免费额度、账号条件和浏览器接入步骤](workers.md)。仅启用 Claude，只读。已在本地 workerd 验证重建后刷新。真实公网和十分钟接入待验。
+
+For remote access without a server, see [free quotas, prerequisites and browser setup](workers.md#english). Read-only, Claude only. Refresh after eviction has passed locally. Public access and the ten-minute target remain unverified.
+
 ## Docker
 
 在 deploy/docker 下用 Bash 安全输入凭据。已有 .env 不会被覆盖。按 [代理示例](remote.md) 配置 HTTPS，保留网关域名限制。用私密编辑器从 .env 取连接密码。
@@ -22,7 +28,7 @@ node ../../scripts/setup-remote.mjs --check
 
 Paste the printed endpoint in the App, authorize and read one known fixture with list_notes. Check create_note is absent. The check covers non-root volume permissions, health and HTTPS authentication only. Recreate after editing credentials. Rotate OAUTH_CLIENT_SECRET to revoke all logins. Rebuild from a reviewed revision with the same volume to upgrade. Use docker compose down to uninstall. Remove state and .env only when discarding logins.
 
-## Render Blueprint
+## Render Blueprint（既有付费部署 / Existing paid deployments）
 
 使用含 render.yaml 的分支，在 Render 新建 Blueprint。先看[实时价格](https://render.com/pricing)，Starter 实例和 1 GB 持久盘均付费。此路径没有 Docker 网关的出站域名限制。只输入 FLOMO_AUTHORIZATION 和至少 12 字符的 OAUTH_APPROVAL_PASSWORD。部署后从启动日志复制以 /mcp 结尾的地址，按上文读取测试笔记。Environment 页面可换凭据或轮换密钥，Manual Deploy 升级。卸载时删除服务和盘并确认停费。
 

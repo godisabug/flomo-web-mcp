@@ -80,7 +80,9 @@ export class BearerFlomoReadClient implements FlomoReadClient {
   }
 
   syncAll(options: SyncNotesOptions = {}): Promise<SyncNotesResult> {
-    return this.syncCache.sync(options);
+    const limit = this.config.syncPageLimit;
+    if (limit === undefined) return this.syncCache.sync(options);
+    return this.syncCache.sync({ ...options, maxPages: Math.min(options.maxPages ?? limit, limit) });
   }
 
   async searchSynced(query: string, limit = DEFAULT_LIMIT): Promise<Memo[]> {

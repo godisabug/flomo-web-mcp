@@ -76,7 +76,7 @@ export function createFlomoMcpServer(config: EnvConfig, clients: FlomoClients = 
       });
     },
   );
-  registerSyncNotesTool(server, readClient);
+  registerSyncNotesTool(server, readClient, config.syncPageLimit);
   registerRandomNoteTool(server, readClient);
   registerSearchNotesTool(server, readClient);
   registerListTagsTool(server, readClient);

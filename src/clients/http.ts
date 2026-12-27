@@ -29,6 +29,7 @@ export class FlomoHttpClient {
     try {
       response = await fetch(url, {
         ...init,
+        ...(this.config.rejectRedirects ? { redirect: "manual" } : {}),
         headers,
         signal: abort.signal,
       });

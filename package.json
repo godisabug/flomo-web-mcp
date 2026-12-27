@@ -39,6 +39,7 @@
     "README.en.md",
     "docs/read-first.md",
     "docs/operations.md",
+    "docs/workers.md",
     "docs/remote.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -58,7 +59,8 @@
     "audit:all": "npm audit --audit-level=moderate",
     "prepublishOnly": "npm run audit:prod",
     "verify": "npm run typecheck && npm run typecheck:test && npm test && npm run build && npm run smoke:stdio && npm run smoke:stdio -- --read-only && npm run smoke:lib",
-    "smoke:lib": "node scripts/smoke-lib.mjs"
+    "smoke:lib": "node scripts/smoke-lib.mjs",
+    "smoke:worker": "WRANGLER_SEND_METRICS=false tests/worker/node_modules/.bin/wrangler deploy --dry-run --outdir tests/worker/dist && FLOMO_WORKER_SMOKE=1 vitest run tests/remote/app.test.ts -t workerd"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -4,11 +4,13 @@ import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelconte
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createFlomoClients, createFlomoMcpServer, type EnvConfig, type FlomoClients } from "../lib.js";
+import type { GrantStorage } from "./grants.js";
 import type { ConnectorConfig } from "./config.js";
 import { FLOMO_SCOPE, SingleClientOAuthProvider } from "./oauth.js";
 
 export interface AppOptions {
   connector: ConnectorConfig;
+  grantStorage?: GrantStorage;
   flomo: EnvConfig;
   /** Override the flomo clients, for tests. */
   clients?: FlomoClients;
@@ -16,13 +18,13 @@ export interface AppOptions {
   now?: () => number;
 }
 
-export function createApp({ connector, flomo, clients, now }: AppOptions): express.Express {
+export function createApp({ connector, flomo, clients, now, grantStorage }: AppOptions): express.Express {
   const provider = new SingleClientOAuthProvider({
     clientId: connector.oauthClientId,
     chatGPT: connector.chatGPT,
     clientSecret: connector.oauthClientSecret,
     resource: connector.mcpUrl,
-    stateFile: connector.stateFile,
+    grantStorage: grantStorage ?? connector.stateFile,
     approvalPassword: connector.oauthApprovalPassword,
     now,
   });

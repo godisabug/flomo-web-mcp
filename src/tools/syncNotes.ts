@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { FlomoReadClient } from "../types/flomo.js";
 import { allSyncedNotesScope, readOnlyToolAnnotations, runJsonTool } from "./common.js";
 
-export function registerSyncNotesTool(server: McpServer, readClient: FlomoReadClient): void {
+export function registerSyncNotesTool(server: McpServer, readClient: FlomoReadClient, pageLimit?: number): void {
   server.registerTool(
     "sync_notes",
     {
@@ -18,7 +18,9 @@ export function registerSyncNotesTool(server: McpServer, readClient: FlomoReadCl
           .positive()
           .max(100)
           .optional()
-          .describe("Maximum number of pages to fetch (1-100, default 50). complete is false if the limit is hit."),
+          .describe(pageLimit === undefined
+            ? "Maximum number of pages to fetch (1-100, default 50). complete is false if the limit is hit."
+            : `Fetch up to this many pages, capped at ${pageLimit} per call. Repeat when complete is false.`),
         full: z
           .boolean()
           .optional()

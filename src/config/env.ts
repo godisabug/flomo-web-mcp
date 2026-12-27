@@ -5,6 +5,10 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface EnvConfig {
   readOnly?: boolean;
+  /** Optional per-call ceiling for hosts with a subrequest budget. */
+  syncPageLimit?: number;
+  /** Prevent forwarding Web credentials on hosts without an egress gateway. */
+  rejectRedirects?: boolean;
   authorization?: string;
   cookie?: string;
   userAgent: string;
@@ -41,7 +45,7 @@ const EnvSchema = z.object({
   FLOMO_REQUEST_TIMEOUT_MS: z.string().optional(),
 });
 
-const defaultDeviceId = randomUUID();
+let defaultDeviceId: string | undefined;
 
 /**
  * Reads the configuration from environment variables. It does not load a `.env` file: the stdio
@@ -65,7 +69,7 @@ export function loadEnv(env: Record<string, string | undefined> = process.env): 
     readEndpoint: emptyToUndefined(parsed.FLOMO_READ_ENDPOINT),
     syncEndpoint: emptyToUndefined(parsed.FLOMO_SYNC_ENDPOINT),
     writeEndpoint: emptyToUndefined(parsed.FLOMO_WRITE_ENDPOINT),
-    deviceId: emptyToUndefined(parsed.FLOMO_DEVICE_ID) ?? defaultDeviceId,
+    deviceId: emptyToUndefined(parsed.FLOMO_DEVICE_ID) ?? (defaultDeviceId ??= randomUUID()),
     deviceModel: emptyToUndefined(parsed.FLOMO_DEVICE_MODEL) ?? "Other",
     webPlatform: emptyToUndefined(parsed.FLOMO_WEB_PLATFORM) ?? "Web",
     requestTimeoutMs: parsePositiveInteger(parsed.FLOMO_REQUEST_TIMEOUT_MS, 30_000, "FLOMO_REQUEST_TIMEOUT_MS"),

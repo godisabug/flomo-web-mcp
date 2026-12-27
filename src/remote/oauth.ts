@@ -5,7 +5,7 @@ import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, Inval
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { GrantStore } from "./grants.js";
+import { GrantStore, type GrantStorage } from "./grants.js";
 
 /** The one redirect URI that claude.ai, Claude Desktop, Claude mobile and Claude Duet use. */
 export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
@@ -41,7 +41,7 @@ export interface OAuthProviderOptions {
    */
   resource: URL;
   /** Where to keep sign-in records across restarts (see GrantStore). */
-  stateFile?: string;
+  grantStorage?: string | GrantStorage;
   /**
    * Turns on dynamic client registration, for Claude apps whose "Add custom connector" dialog
    * has no client ID field. Registered clients are public (PKCE only), so every sign-in through
@@ -110,12 +110,12 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   /** Times of recent wrong passwords, per client IP, oldest IP first. */
   private readonly failedApprovals = new Map<string, number[]>();
 
-  constructor({ chatGPT = false, clientId, clientSecret, resource, stateFile, approvalPassword, now = Date.now }: OAuthProviderOptions) {
+  constructor({ chatGPT = false, clientId, clientSecret, resource, grantStorage, approvalPassword, now = Date.now }: OAuthProviderOptions) {
     this.chatGPT = chatGPT;
     this.clientId = clientId;
     this.audience = resource.href;
     this.now = now;
-    this.grants = new GrantStore(now, stateFile);
+    this.grants = new GrantStore(now, grantStorage);
     // The label comes from the project this server started in. Keep it, or every token and
     // registered client issued by an existing deployment stops working.
     this.signingKey = createHash("sha256").update(`flomo-connector token key\0${clientSecret}`).digest();

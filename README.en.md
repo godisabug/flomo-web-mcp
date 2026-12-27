@@ -14,6 +14,14 @@ Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `fals
 
 If you have flomo PRO or MAX and want a hosted connection, try the [official MCP service](https://help.flomoapp.com/advance/mcp/index.html). This independent project supports local stdio, library integration, and self-hosting. See the [comparison](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md) (in Chinese).
 
+### Connecting without a new subscription
+
+| Situation | Option | Requirements |
+| --- | --- | --- |
+| Desktop client can launch commands | [Local stdio](#quick-start) | No hosting. Web credentials stay on your computer |
+| Remote access without a server | [Cloudflare Workers Free](docs/workers.md#english) | Within free quotas. Experimental read-only connector with locally tested refresh after eviction |
+| Existing HTTPS server | [Self-hosted Docker](docs/operations.md#docker) | No extra cost with spare capacity. Maintain the gateway and state volume |
+
 ## Quick Start
 
 **The npm release 0.2.3 ignores the read-only flag and can write notes.** For read-only access use `flomo-web-mcp@0.3.0` with `FLOMO_READ_ONLY=true`. The steps below build and verify the corresponding release commit. Verify tool discovery before providing credentials. Read-only access still covers the entire account. If verification fails, stop before supplying real credentials.

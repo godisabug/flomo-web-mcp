@@ -14,6 +14,14 @@
 
 已有 flomo PRO 或 MAX、希望直接连接 AI 应用时，可以先试[官方 MCP](https://help.flomoapp.com/advance/mcp/index.html)。本项目适合需要本地 stdio、库集成或自托管的用户。参见[能力对照与使用取舍](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md)。
 
+### 不新增付费服务时怎么选
+
+| 使用场景 | 接入方式 | 条件 |
+| --- | --- | --- |
+| 桌面客户端可运行命令 | [本地 stdio](#快速开始) | 无需托管，凭据留在电脑 |
+| 需要公网地址，没有服务器 | [Cloudflare Workers Free](docs/workers.md) | 免费额度内使用，实验性只读，已在本机验证重建后刷新 |
+| 已有 HTTPS 服务器 | [Docker 自托管](docs/operations.md#docker) | 有空余资源时可零增量成本，自行维护网关和状态卷 |
+
 ## 快速开始
 
 **npm 0.2.3 会忽略只读开关，仍可写入。** 需要只读时请使用 `flomo-web-mcp@0.3.0` 并显式设置 `FLOMO_READ_ONLY=true`。以下步骤从同一发布提交构建并验证权限。先验证工具列表，再提供凭据。只读仍可读取整个账号。若验证失败，请停止接入，不要填写真实凭据。

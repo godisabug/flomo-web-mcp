@@ -589,7 +589,7 @@ async function register(callback = CLAUDE_REDIRECT_URI): Promise<{ client_id: st
   return (await res.json()) as Awaited<ReturnType<typeof register>>;
 }
 
-function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}, callback = CLAUDE_REDIRECT_URI): Promise<Response> {
+function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}, callback = CLAUDE_REDIRECT_URI, resource = "http://localhost/mcp"): Promise<Response> {
   return fetch(`${base}/authorize`, {
     method: "POST",
     redirect: "manual",
@@ -602,7 +602,7 @@ function approve(clientId: string, challenge: string, password: string, headers:
       code_challenge_method: "S256",
       state: "state-123",
       scope: "flomo",
-      resource: "http://localhost/mcp",
+      resource,
       password,
     }),
   });
@@ -1159,52 +1159,6 @@ it("restores both registered apps and keeps the other app reading after either r
   });
   await restartReadOnly(env);
 
-  async function connectApp(redirect_uri: string) {
-    const { client_id } = await register(redirect_uri);
-    const post = (path: string, params: Record<string, string>) =>
-      fetch(base + path, { method: "POST", body: new URLSearchParams({ client_id, ...params }) });
-    const exchange = async (params: Record<string, string>) => {
-      const response = await post("/token", params);
-      expect(response.status).toBe(200);
-      return await response.json() as { access_token: string; refresh_token: string };
-    };
-    const login = async () => {
-      const { challenge, verifier } = pkce();
-      const response = await approve(client_id, challenge, APPROVAL_PASSWORD, {}, redirect_uri);
-      expect(response.status).toBe(302);
-      const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
-      return exchange({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri });
-    };
-    let tokens = await login();
-    return {
-      async read() {
-        const client = await remoteClient(tokens.access_token);
-        try {
-          const names = (await client.listTools()).tools.map(t => t.name);
-          expect(names).toHaveLength(8);
-          expect(names).not.toContain("create_note");
-          const result = await tool(client, "list_notes", { scope: "all_synced_notes", projection: "metadata" });
-          expect(result.items.map((m: { slug: string }) => m.slug)).toEqual(["shared-fixture"]);
-        } finally {
-          await client.close();
-        }
-      },
-      async renew() {
-        tokens = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
-      },
-      async revoke() {
-        expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
-      },
-      async verifyRevoked() {
-        expect((await callMcp(tokens.access_token)).status).toBe(401);
-        expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
-      },
-      async reconnect() {
-        tokens = await login();
-      },
-    };
-  }
-
   const claude = await connectApp(CLAUDE_REDIRECT_URI);
   await claude.read();
   const chat = await connectApp("https://chatgpt.com/connector_platform_oauth_redirect");
@@ -1228,3 +1182,116 @@ it("restores both registered apps and keeps the other app reading after either r
   }
   expect(writes).toBe(0);
 });
+
+async function connectApp(redirect_uri: string, resource = "http://localhost/mcp") {
+  const { client_id } = await register(redirect_uri);
+  const post = (path: string, params: Record<string, string>) =>
+    fetch(base + path, { method: "POST", body: new URLSearchParams({ client_id, ...params }) });
+  const exchange = async (params: Record<string, string>) => {
+    const response = await post("/token", params);
+    expect(response.status).toBe(200);
+    return await response.json() as { access_token: string; refresh_token: string };
+  };
+  const login = async () => {
+    const { challenge, verifier } = pkce();
+    const response = await approve(client_id, challenge, APPROVAL_PASSWORD, {}, redirect_uri, resource);
+    expect(response.status).toBe(302);
+    const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+    return exchange({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri });
+  };
+  let tokens = await login();
+  return {
+    open: () => remoteClient(tokens.access_token),
+    async read() {
+      const client = await remoteClient(tokens.access_token);
+      try {
+        const names = (await client.listTools()).tools.map(t => t.name);
+        expect(names).toHaveLength(8);
+        expect(names).not.toContain("create_note");
+        const result = await tool(client, "list_notes", { scope: "all_synced_notes", projection: "metadata" });
+        expect(result.items.map((m: { slug: string }) => m.slug)).toEqual(["shared-fixture"]);
+      } finally {
+        await client.close();
+      }
+    },
+    async renew() {
+      tokens = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+    },
+    async revoke() {
+      expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
+    },
+    async verifyRevoked() {
+      expect((await callMcp(tokens.access_token)).status).toBe(401);
+      expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
+    },
+    async reconnect() {
+      tokens = await login();
+    },
+  };
+}
+
+it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores rotated and revoked grants after eviction", async ({ onTestFinished }) => {
+  const path = "../worker/runtime.mjs";
+  const { startWorker } = await import(path);
+  const dir = mkdtempSync(join(tmpdir(), "worker-"));
+  const stats = { unexpected: 0, recent: 0, pages: 0, redirect: false };
+  let worker = startWorker(dir, stats);
+  onTestFinished(async () => {
+    await worker.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function restart() {
+    await worker.dispose();
+    worker = startWorker(dir, stats);
+  }
+  base = "https://fixture.example.workers.dev";
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => worker.dispatchFetch(String(url), init));
+  const endpoint = await (await fetch(base + "/")).text();
+  expect(endpoint).toBe(base + "/mcp");
+  const app = await connectApp(CLAUDE_REDIRECT_URI, endpoint);
+  const client = await app.open();
+  try {
+    expect((await client.listTools()).tools.map(t => t.name)).not.toContain("create_note");
+    expect((await client.callTool({ name: "create_note", arguments: { content: "fixture" } })).isError).toBe(true);
+    const recent = await tool(client, "list_notes", { limit: 1 });
+    expect(recent.items[0].slug).toBe("shared-fixture");
+    expect(stats).toMatchObject({ recent: 1, pages: 0, unexpected: 0 });
+    // Small manual steps, an oversized request, then the Worker default.
+    for (const [total, maxPages] of [[200, 1], [2000, 9], [4000, 100], [6000], [8000], [10000]]) {
+      const sync = await tool(client, "sync_notes", { maxPages });
+      expect(sync.totalCached).toBe(total);
+      expect(sync.complete).toBe(false);
+    }
+    expect((await tool(client, "sync_notes")).complete).toBe(true);
+    expect(stats.pages).toBe(51);
+  } finally {
+    await client.close();
+  }
+  await restart();
+  await app.renew();
+  await restart();
+  await app.renew();
+  const restored = await app.open();
+  try {
+    expect(await tool(restored, "get_sync_status")).toMatchObject({ synced: false, totalCached: 0 });
+    expect((await tool(restored, "list_notes", { limit: 1 })).items[0].slug).toBe("shared-fixture");
+  } finally {
+    await restored.close();
+  }
+  stats.redirect = true;
+  await restart();
+  const redirect = await app.open();
+  try {
+    expect((await redirect.callTool({ name: "list_notes", arguments: {} })).isError).toBe(true);
+  } finally {
+    await redirect.close();
+  }
+  await app.revoke();
+  await restart();
+  await app.verifyRevoked();
+  expect(stats.unexpected).toBe(0);
+  await app.reconnect();
+  await worker.dispose();
+  worker = startWorker(dir, stats, "replacement synthetic password");
+  await app.verifyRevoked();
+}, 30000);

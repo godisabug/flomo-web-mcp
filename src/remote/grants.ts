@@ -20,6 +20,12 @@ interface Grant {
   revoked?: true;
 }
 
+/** Synchronous storage owned by a single connector, e.g. SQLite Durable Object KV. */
+export interface GrantStorage {
+  get(key: string): Map<string, Grant> | undefined;
+  put(key: string, grants: Map<string, Grant>): void;
+}
+
 export type RefreshCheck = { ok: true; gen: number } | { ok: false };
 
 /**
@@ -36,10 +42,13 @@ export class GrantStore {
 
   constructor(
     private readonly now: () => number,
-    private readonly stateFile?: string,
+    private readonly storage?: string | GrantStorage,
   ) {
-    if (stateFile) {
-      this.load(stateFile);
+    if (typeof storage === "string") {
+      this.load(storage);
+    } else if (storage) {
+      this.grants = storage.get("grants") ?? new Map();
+      this.dropExpired();
     }
   }
 
@@ -146,11 +155,14 @@ export class GrantStore {
   }
 
   private save(grants: Map<string, Grant>): void {
-    if (!this.stateFile) {
+    const file = this.storage;
+    if (!file) return;
+    if (typeof file !== "string") {
+      file.put("grants", grants);
       return;
     }
-    mkdirSync(dirname(this.stateFile), { recursive: true });
-    const temp = `${this.stateFile}.tmp`;
+    mkdirSync(dirname(file), { recursive: true });
+    const temp = `${file}.tmp`;
     // Flush the file before the rename and the directory after it, so that once a rotation or a
     // revocation has been answered, a power cut can't bring back the state from before it.
     const fd = openSync(temp, "w", 0o600);
@@ -160,8 +172,8 @@ export class GrantStore {
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, this.stateFile);
-    syncDirectory(dirname(this.stateFile));
+    renameSync(temp, file);
+    syncDirectory(dirname(file));
   }
 }
 

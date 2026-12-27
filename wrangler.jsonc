@@ -1,0 +1,15 @@
+{
+  "name": "flomo-read",
+  "main": "src/remote/worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "minify": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "secrets": { "required": ["FLOMO_AUTHORIZATION", "OAUTH_APPROVAL_PASSWORD"] },
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "CONNECTOR", "class_name": "Connector" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Connector"] }]
+}
