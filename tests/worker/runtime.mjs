@@ -17,7 +17,7 @@ export function startWorker(dir, stats, password = "correct horse battery") {
       },
     },
     resourcePersistencePath: dir,
-    bindings: { FLOMO_AUTHORIZATION: "Bearer synthetic", OAUTH_APPROVAL_PASSWORD: password },
+    bindings: password === null ? {} : { FLOMO_AUTHORIZATION: "Bearer synthetic", OAUTH_APPROVAL_PASSWORD: password },
     outboundService(request) {
       const url = new URL(request.url);
       if (url.origin !== "https://flomoapp.com" || request.method !== "GET") {

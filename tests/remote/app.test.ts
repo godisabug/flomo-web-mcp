@@ -1235,7 +1235,7 @@ it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores
   const { startWorker } = await import(path);
   const dir = mkdtempSync(join(tmpdir(), "worker-"));
   const stats = { unexpected: 0, recent: 0, pages: 0, redirect: false };
-  let worker = startWorker(dir, stats);
+  let worker = startWorker(dir, stats, null);
   onTestFinished(async () => {
     await worker.dispose();
     rmSync(dir, { recursive: true, force: true });
@@ -1246,6 +1246,8 @@ it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores
   }
   base = "https://fixture.example.workers.dev";
   vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => worker.dispatchFetch(String(url), init));
+  expect((await fetch(base + "/mcp", { method: "POST" })).status).toBe(503);
+  await restart();
   const endpoint = await (await fetch(base + "/")).text();
   expect(endpoint).toBe(base + "/mcp");
   const app = await connectApp(CLAUDE_REDIRECT_URI, endpoint);

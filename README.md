@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-让 Claude 等支持 [Model Context Protocol](https://modelcontextprotocol.io) 的 AI 客户端读写你的 flomo memo：列出、搜索、查看、统计标签、随机漫游和新建。它是一个在本地运行的 stdio MCP server，使用你自己的 flomo Web 登录态。
+让 Claude 等支持 [Model Context Protocol](https://modelcontextprotocol.io) 的 AI 客户端读写你的 flomo memo：列出、搜索、查看、统计标签、随机漫游和新建。可在本地运行，也可部署为个人远程连接器。
 
 <!-- shared: 与 flomo-web-cli / flomo-web-mcp 共用，修改时两个仓库同步 -->
 
@@ -12,9 +12,9 @@
 
 新配置设置 `FLOMO_READ_ONLY=true`，本实例隐藏并拒绝创建。设为 `false` 可创建，旧配置未设置时保留写入。库使用布尔值 `readOnly`。
 
-已有 flomo PRO 或 MAX、希望直接连接 AI 应用时，可以先试[官方 MCP](https://help.flomoapp.com/advance/mcp/index.html)。本项目适合需要本地 stdio、库集成或自托管的用户。参见[能力对照与使用取舍](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md)。
+本项目使用 flomo Web 登录态，无需订阅官方 MCP。参见[能力对照与使用取舍](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md)。
 
-### 不新增付费服务时怎么选
+## 不新增付费服务时怎么选
 
 | 使用场景 | 接入方式 | 条件 |
 | --- | --- | --- |

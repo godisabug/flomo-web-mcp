@@ -30,11 +30,9 @@ Paste the printed endpoint in the App, authorize and read one known fixture with
 
 ## Render Blueprint（既有付费部署 / Existing paid deployments）
 
-使用含 render.yaml 的分支，在 Render 新建 Blueprint。先看[实时价格](https://render.com/pricing)，Starter 实例和 1 GB 持久盘均付费。此路径没有 Docker 网关的出站域名限制。只输入 FLOMO_AUTHORIZATION 和至少 12 字符的 OAUTH_APPROVAL_PASSWORD。部署后从启动日志复制以 /mcp 结尾的地址，按上文读取测试笔记。Environment 页面可换凭据或轮换密钥，Manual Deploy 升级。卸载时删除服务和盘并确认停费。
+旧模板使用收费实例和 1 GB 持久盘，不列入免费方案。已有实例可在 Environment 更新凭据或轮换密钥，用 Manual Deploy 升级。卸载时删除服务和盘并确认停费。公网接入未验证。
 
-Select New Blueprint with the revision containing render.yaml. Check the [current price](https://render.com/pricing) for paid Starter compute plus 1 GB of storage. Render lacks the Docker egress allowlist. Enter only FLOMO_AUTHORIZATION and OAUTH_APPROVAL_PASSWORD (12+ characters). Copy the /mcp URL from startup logs and perform the fixture read above. Rotate credentials or secrets in Environment. Upgrade via Manual Deploy. Delete the service and disk and check billing to uninstall.
-
-2026-12-26 · 待验证 / Pending live validation. Record time to acquire credentials separately. Start the ten-minute target at Blueprint creation with credentials ready and stop when the App shows the expected memo. No cloud account, device, plan or elapsed time verified.
+The legacy template requires paid compute and a 1 GB disk. For existing deployments, update credentials or rotate secrets in Environment and upgrade via Manual Deploy. Delete the service and disk and check billing to uninstall. Public access remains unverified.
 
 ## Claude
 
