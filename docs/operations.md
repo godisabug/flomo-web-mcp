@@ -48,6 +48,6 @@ Enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offer
 
 ## 容器验收 / Container evidence
 
-CI 的 `compose-smoke` 使用独立临时项目，从固定的只读源码版本 `edeed4e` 构建旧镜像。验证非 root 状态卷、网关限制和首次读取后，保留状态卷升级到当前镜像。模拟 Web 登录过期时，OAuth 刷新仍可成功，读取返回 `AUTH_EXPIRED`。更新 Web 凭据并重建后，检查冷缓存重读、只读零写入和撤销。卸载后检查临时容器和卷已清除。真实公网 HTTPS 和 App 体验需另行验收。
+CI 的 `compose-smoke` 使用独立临时项目，从固定的只读源码版本 `edeed4e` 构建旧镜像。验证非 root 状态卷、网关限制和首次读取后，保留状态卷升级到当前镜像。模拟 Web 登录过期时，OAuth 刷新仍可成功，读取返回 `AUTH_EXPIRED`。更新 Web 凭据并重建后，检查冷缓存重读、只读零写入和撤销。回滚到原镜像后确认被撤销的授权仍失效，新登录可读取。卸载后检查临时容器和卷已清除。真实公网 HTTPS 和 App 体验需另行验收。
 
-The disposable CI project starts with the read-only source revision `edeed4e`. It checks non-root volume access, gateway restrictions and a known read, then upgrades with the same volume. OAuth refresh can succeed while expired Web credentials cause `AUTH_EXPIRED`. After replacing those credentials and recreating the service, the test checks a cold read, zero writes and revocation. Cleanup checks for leftover containers and volumes. Live HTTPS and App validation remain separate.
+The disposable CI project starts with the read-only source revision `edeed4e`. It checks non-root volume access, gateway restrictions and a known read, then upgrades with the same volume. OAuth refresh can succeed while expired Web credentials cause `AUTH_EXPIRED`. After replacing those credentials and recreating the service, the test checks a cold read, zero writes and revocation. After rollback, a revoked login must still fail and a new login must read the fixture. Cleanup checks for leftover containers and volumes. Live HTTPS and App validation remain separate.

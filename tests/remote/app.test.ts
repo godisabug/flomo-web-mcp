@@ -649,11 +649,11 @@ function token(params: Record<string, string>, secret = CLIENT_SECRET, basic = f
   return fetch(`${base}/token`, { method: "POST", headers, body });
 }
 
-async function signIn(options: { basic?: boolean } = {}) {
+async function signIn(options: { basic?: boolean; secret?: string } = {}) {
   const { code, verifier } = await authorize();
   const res = await token(
     { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI, resource: "http://localhost/mcp" },
-    CLIENT_SECRET,
+    options.secret ?? CLIENT_SECRET,
     options.basic,
   );
   expect(res.status).toBe(200);
@@ -986,38 +986,39 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
     const localBase = base;
     base = "http://127.0.0.1:8787";
     try {
-      await compose("exec", "-T", "server", "sh", "-ec", 'test "$(id -u)" != 0 && test -w /data');
-      await compose(
-        "exec",
-        "-T",
-        "server",
-        "node",
-        "-e",
-        `
-      const req = require("node:http").request({host:"gateway",port:3128,method:"CONNECT",path:"denied.invalid:443"});
-      req.on("connect",(res,socket)=>{ socket.destroy(); process.exitCode = res.statusCode === 403 ? 0 : 1; });
-      req.end();
-    `,
-      );
-      const logs = await compose("logs", "--no-color", "--no-log-prefix", "gateway");
-      expect((logs.stdout + logs.stderr).split("\n")).toContainEqual(
-        expect.stringMatching(/"target":"denied\.invalid:443","reason":"host not allowed"/),
-      );
+      const verifyIsolation = async () => {
+        await compose("exec", "-T", "server", "sh", "-ec", 'test "$(id -u)" != 0 && test -w /data');
+        await compose(
+          "exec",
+          "-T",
+          "server",
+          "node",
+          "-e",
+          `
+        const req = require("node:http").request({host:"gateway",port:3128,method:"CONNECT",path:"denied.invalid:443"});
+        req.on("connect",(res,socket)=>{ socket.destroy(); process.exitCode = res.statusCode === 403 ? 0 : 1; });
+        req.end();
+      `,
+        );
+        const logs = await compose("logs", "--no-color", "--no-log-prefix", "gateway");
+        expect((logs.stdout + logs.stderr).split("\n")).toContainEqual(
+          expect.stringMatching(/"target":"denied\.invalid:443","reason":"host not allowed"/),
+        );
+      };
+      await verifyIsolation();
       const secret = process.env.FLOMO_TEST_SECRET;
       if (!secret) throw new Error("Missing synthetic credential");
-      const { code, verifier } = await authorize();
-      const signed = await token(
-        { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: CLAUDE_REDIRECT_URI },
-        secret,
-      );
-      expect(signed.status).toBe(200);
-      const first = (await signed.json()) as { access_token: string; refresh_token: string };
+      const first = await signIn({ secret });
       // Only this CI override changes the synthetic Web credential. Keep the OAuth secret and volume.
-      const recreate = async (credential: "expired" | "renewed") => {
+      const recreate = async (credential: "expired" | "renewed" | "rollback") => {
         await exec("docker", ["compose", "up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never"], {
           cwd: "deploy/docker",
           timeout: 120000,
-          env: { ...process.env, CI_WEB_CREDENTIAL: credential },
+          env: {
+            ...process.env,
+            CI_WEB_CREDENTIAL: credential === "rollback" ? "synthetic" : credential,
+            ...(credential === "rollback" ? { CI_CONNECTOR_IMAGE: "flomo-ci-previous:local" } : {}),
+          },
         });
       };
       const rotate = async (refreshToken: string) => {
@@ -1063,6 +1064,7 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
       };
       await verifyColdRead(first.access_token, "previous");
       await recreate("expired");
+      await verifyIsolation();
       const second = await rotate(first.refresh_token);
       await verifyColdRead(second.access_token, "expired");
       await recreate("renewed");
@@ -1075,6 +1077,10 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
       expect(revoked.status).toBe(200);
       expect((await callMcp(third.access_token)).status).toBe(401);
       expect((await token({ grant_type: "refresh_token", refresh_token: third.refresh_token }, secret)).status).toBe(400);
+      await recreate("rollback");
+      expect((await callMcp(third.access_token)).status).toBe(401);
+      const rollback = await signIn({ secret });
+      await verifyColdRead(rollback.access_token, "previous");
     } finally {
       base = localBase;
     }
@@ -1188,6 +1194,8 @@ it("restores both registered apps and keeps the other app reading after either r
       },
       async revoke() {
         expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
+      },
+      async verifyRevoked() {
         expect((await callMcp(tokens.access_token)).status).toBe(401);
         expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
       },
@@ -1208,7 +1216,11 @@ it("restores both registered apps and keeps the other app reading after either r
   }
   for (const [removed, retained] of [[claude, chat], [chat, claude]]) {
     await removed.revoke();
+    await removed.verifyRevoked();
+    await retained.read();
     await restartReadOnly(env);
+    await removed.verifyRevoked();
+    await retained.read();
     await retained.renew();
     await retained.read();
     await removed.reconnect();
