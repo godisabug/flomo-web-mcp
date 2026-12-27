@@ -16,14 +16,14 @@ If you have flomo PRO or MAX and want a hosted connection, try the [official MCP
 
 ## Quick Start
 
-**The npm release 0.2.3 ignores the read-only flag and can write notes.** Until a compatible release is available, use this source build. Verify tool discovery before providing credentials. Read-only access still covers the entire account. If verification fails, stop before supplying real credentials.
+**The npm release 0.2.3 ignores the read-only flag and can write notes.** For read-only access use `flomo-web-mcp@0.3.0` with `FLOMO_READ_ONLY=true`. The steps below build and verify the corresponding release commit. Verify tool discovery before providing credentials. Read-only access still covers the entire account. If verification fails, stop before supplying real credentials.
 
 1. Run these commands in a fresh directory.
 
    ```bash
    git clone https://github.com/godisabug/flomo-web-mcp.git
    cd flomo-web-mcp
-   git switch --detach edeed4e8e8f3834acd388c0a248f858020195bcc
+   git switch --detach 7fa520f777fb6212526565214d93c4fdb13ae737
    npm ci
    npm run build
    npm run smoke:stdio -- --read-only

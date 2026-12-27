@@ -16,14 +16,14 @@
 
 ## 快速开始
 
-**npm 0.2.3 会忽略只读开关，仍可写入。** 在支持只读的版本发布前，请使用以下源码构建。先验证工具列表，再提供凭据。只读仍可读取整个账号。若验证失败，请停止接入，不要填写真实凭据。
+**npm 0.2.3 会忽略只读开关，仍可写入。** 需要只读时请使用 `flomo-web-mcp@0.3.0` 并显式设置 `FLOMO_READ_ONLY=true`。以下步骤从同一发布提交构建并验证权限。先验证工具列表，再提供凭据。只读仍可读取整个账号。若验证失败，请停止接入，不要填写真实凭据。
 
 1. 在新目录运行以下命令。
 
    ```bash
    git clone https://github.com/godisabug/flomo-web-mcp.git
    cd flomo-web-mcp
-   git switch --detach edeed4e8e8f3834acd388c0a248f858020195bcc
+   git switch --detach 7fa520f777fb6212526565214d93c4fdb13ae737
    npm ci
    npm run build
    npm run smoke:stdio -- --read-only

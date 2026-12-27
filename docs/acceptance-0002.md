@@ -2,16 +2,22 @@
 
 2026-12-27 · [规格 0002](specs/0002-release-and-app-validation.md) · [第一阶段逐项证据](acceptance-0001.md)
 
+## npm 发布核验
+
+2026-12-27，两仓均已通过 GitHub Actions 发布 `v0.3.0`。[CLI 发布任务](https://github.com/godisabug/flomo-web-cli/actions/runs/52078665109)对应 `c232d65`，[MCP 发布任务](https://github.com/godisabug/flomo-web-mcp/actions/runs/52078673243)对应 `7fa520f`。npm 官方注册表的两个 `latest` 均为 0.3.0。
+
+分别在空目录安装指定版本，两个包的 SHA-512 完整性值均与下列候选包相符。CLI 的 `flomo-web --version` 输出 0.3.0，`sync --help` 列出 `--resume`。MCP 的 SDK 握手报告 0.3.0，只读、显式读写、未设置三种配置分别发现 8、9、9 个工具，合成上游收到零次写入。
+
 ## 本地候选包
 
-- MCP 提交 `bc2a4bbad34f550b3a4fd3875d576c4ff76cab4c`，本地包版本 0.3.0，要求 Node.js ≥ 22.12.0。尚未发布。npm 0.2.3 忽略只读设置，继续使用[固定源码路径](../README.md#快速开始)并在提供凭据前核对工具。
+- MCP 提交 `bc2a4bbad34f550b3a4fd3875d576c4ff76cab4c`，本地包版本 0.3.0，要求 Node.js ≥ 22.12.0。npm 0.2.3 忽略只读设置，升级后按[快速开始](../README.md#快速开始)在提供凭据前核对工具。
 - SHA-256 为 `77d51c4466c2171cd66c5d90622bf64fef754af397507c898ac76b6f49d4f492`。使用 Node.js 24.22.1 和 npm 11.19.1 打包。CI 与发布验证均执行 [pack.sh](../.github/scripts/pack.sh)，在工作区外安装同一个 release.tgz。发布时应以该次通过检查的文件及摘要为准。
 - [独立安装检查](../tests/installed.mjs)使用临时回环上游。只读发现 8 项，读写及未设置各 9 项。只读直接创建和库写入均被拒绝，状态查询后仍为零请求。首次历史检索发起一次读取，全部只读工具可用，零写入。
 - Node.js 22.12.0 与 24.22.1 均在 UTC 执行 `npm run verify`，24.22.1 在上海及纽约时区另跑全量测试。每轮 219 项通过，跳过 1 项 Compose。生产和全量依赖审计均未报告漏洞。实际 Node.js 20.19.0 和模拟 22.11 下，MCP 两个服务入口及 CLI 均以状态 1 退出，stdout 为空，stderr 提示升级。
 - [远程及 stdio 回归](../tests/remote/app.test.ts)补齐 #42 双 OAuth 登录交叠同步、创建、旧快照读取与失败后继续调度。#51、#56 分别从冷缓存按需查询和显式分段同步。第一段唯一目标尚未出现，匹配页已尽且来源不完整。续同步后命中。两种传输的列表和搜索均以 37 条为一页，四页核对 126 条有序标识、元数据、链接和抽样原文，全程零写入。
 - #45 的[临时 Compose 演练](https://github.com/godisabug/flomo-web-mcp/actions/runs/52077296809/job/161025534933)从固定源码构建的旧镜像升级，验证 OAuth 登录恢复、Web 登录失效、替换凭据后冷缓存重读、零写入、撤销和卸载。临时项目按运行编号和尝试次数隔离，日志确认状态卷已删除。后续用例在升级后再验非 root 卷权限与网关拦截，并回滚验证撤销持久性，见 [PR #61 的检查](https://github.com/godisabug/flomo-web-mcp/pull/61/checks)。
 - #47、#48 的 SDK 客户端使用两个独立动态注册和同一个回环端点。分别发现 8 个只读工具并读取指定样本，重启后刷新。轮流撤销时，在重启前后验证被撤销端的访问和刷新均失败，保留端仍可读取。重新授权后恢复读取。这些结果不代表真实 App 支持。
-- #14 的 MCP 运行时和 CI 已调整，保留 Node.js 26 时区回归。[CLI #33](https://github.com/godisabug/flomo-web-cli/pull/33) 已对齐最低版本、共享文档、日期和游标用例。两仓尚未正式发布。
+- #14 的 MCP 运行时和 CI 已调整，保留 Node.js 26 时区回归。[CLI #33](https://github.com/godisabug/flomo-web-cli/pull/33) 已对齐最低版本、共享文档、日期和游标用例。
 - CLI 0.3.0 候选提交 `c232d654e6b5d0400178aa4d5af2124f3a6bac49`，本地 tarball SHA-256 为 `091d8ec60236321c1580b0c4545a5033907b4753f6de266840b6c2bbd10427f5`。与 MCP 相同的四组运行时和时区组合各 149 项通过，两项依赖审计通过。在临时目录安装后核对版本与 `sync --help`。旧部分缓存须先重新同步。CLI 不校验缓存所属账号，切换账号后不要续读旧缓存。
 
 ## 外部验证
