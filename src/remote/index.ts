@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import "../utils/requireNode.js";
+
 // Remote entry point: serves the same flomo tools over Streamable HTTP with OAuth, so Claude can
 // use them as a custom connector. The stdio command stays in ../index.ts.
 import { config as loadDotenv } from "dotenv";

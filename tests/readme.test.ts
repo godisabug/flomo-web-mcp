@@ -16,6 +16,8 @@ const toolNames = [
 describe("README", () => {
   it.each(["README.md", "README.en.md"])("uses a verified read-only source build in %s", async (file) => {
     const readme = await readFile(file, "utf8");
+    expect(readme).toMatch(/git switch --detach [a-f0-9]{40}\s/);
+    expect(readme).not.toContain("refs/pull/");
     expect(readme).toContain("npm run smoke:stdio -- --read-only");
     expect(readme).toContain('"command": "node"');
     expect(readme).toContain('"FLOMO_READ_ONLY": "true"');

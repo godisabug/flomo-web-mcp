@@ -10,9 +10,13 @@ In 0.2.0 the shared behavior changes (timezone-aware date and sync-cursor parsin
 
 ## Shared Core release candidate (#42)
 
-CLI c469b71 (including aa99981) and MCP 9decccd agree on short pages (end), page budgets (max_pages), and full pages with a missing or unchanged cursor (PARSER_FAILED). CLI verification passed locally (139 tests). The CLI resumes a partial disk cache only with explicit `sync --resume` for the same account. MCP resumes its in-memory session automatically. Keep v0.2.1 as the published baseline until both distributions release the same version. Record the new CLI tag and SHA here at that point. Session scheduling and authorization remain MCP-specific.
+The 0.3.0 candidates are [CLI c232d65](https://github.com/godisabug/flomo-web-cli/commit/c232d654e6b5d0400178aa4d5af2124f3a6bac49) and MCP bc2a4bb. Both require Node.js 22.12.0 or newer. See the [candidate checks](acceptance-0002.md) and [CLI regression cases](https://github.com/godisabug/flomo-web-cli/blob/c232d654e6b5d0400178aa4d5af2124f3a6bac49/tests/readClient.test.ts).
 
-两端已对齐分页用例。共同发版后用实际 CLI 标签和提交更新基线，会话调度和授权留在 MCP。
+- A short page ends the walk. A page budget yields `max_pages`. A missing or previously visited cursor on a full page fails with `PARSER_FAILED` without replacing the committed cache. Repeated timestamps with distinct slugs and decreasing timestamps remain valid.
+- Epoch strings in seconds or milliseconds become ISO dates. Missing or invalid update times stay empty.
+- CLI stores cursor history in partial disk caches and resumes explicitly with `sync --resume`. After upgrading a legacy partial cache or changing accounts, start a fresh sync. MCP resumes automatically in memory. Session scheduling and authorization remain MCP-specific.
+
+两端已对齐日期与分页用例。共同发布前保留 v0.2.1 基线，发布后记录实际 CLI 标签和提交。
 
 ## Parity contract
 
@@ -35,7 +39,3 @@ The two repositories share flomo-facing behavior while retaining different Distr
 Do not port CLI-only command parsing, human formatters, stdin handling, persisted User Configuration, or the persistent Memo Cache into MCP. MCP credentials remain host-provided and its synchronized snapshot remains scoped to the current server session.
 
 Shared Core releases converge on the same version across the CLI and MCP packages. Adapter-only releases may advance independently until the next shared release reunifies their version numbers.
-
-### Follow-up before a shared release
-
-MCP now normalizes numeric strings for epoch seconds and milliseconds in memo dates. A missing update time stays empty so update filters cannot match a creation date by mistake. Full sync pages must not revisit an earlier (updated time, slug) pair, including when a partial walk resumes. A short page ends the walk. The existing overlap fixtures traverse 300, 200, 100, so the adapter does not infer a cursor cycle from a decreasing timestamp alone. Confirm ordering against upstream before imposing a direction. Port the date and cycle cases to CLI before advancing the tagged baseline.

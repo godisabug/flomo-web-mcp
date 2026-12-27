@@ -1,6 +1,6 @@
 {
   "name": "flomo-web-mcp",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "type": "module",
   "description": "Self-hosted flomo MCP server based on flomo web session credentials.",
   "license": "MIT",
@@ -61,7 +61,7 @@
     "smoke:lib": "node scripts/smoke-lib.mjs"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.12.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -74,6 +74,6 @@
     "@types/node": "^22.13.0",
     "tsx": "^4.19.2",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.5"
+    "vitest": "^5.1.2"
   }
 }

@@ -10,7 +10,7 @@ npm run build
 npm run verify
 ```
 
-Use Node.js 20.19.0 or newer.
+Use Node.js 22.12.0 or newer.
 
 ## Development Workflow
 
@@ -53,9 +53,9 @@ git push origin main --follow-tags
 
 ## Pull request checks
 
-Every PR update and push to `main` runs `npm run verify` in UTC on Node.js 20.19.0, 22, 24 and 26. Node.js 24 also checks the package contents and workflow files. It reruns the tests in Asia/Shanghai. Node.js 26 reruns them in America/New_York to cover a host with daylight saving time. New PR updates supersede older CI runs for that PR. Manual reruns and default-branch runs stay independent.
+Every PR update and push to `main` runs `npm run verify` in UTC on Node.js 22.12.0, 22, 24 and 26. Node.js 24 also checks the package contents and workflow files. It reruns the tests in Asia/Shanghai. Node.js 26 reruns them in America/New_York to cover a host with daylight saving time. New PR updates supersede older CI runs for that PR. Manual reruns and default-branch runs stay independent.
 
-The disposable Compose job keeps its synthetic upstream, blocked-host check and token refresh after recreation. Only CI sets `COMPOSE_FILE` to apply [shorter health intervals](.github/compose.ci.yaml). Production keeps the image defaults.
+The disposable Compose job keeps its synthetic upstream, blocked-host check and token refresh after recreation. Only CI sets `COMPOSE_FILE` to apply [the upgrade fixture](.github/compose.ci.yaml), which selects local images, injects synthetic Web credentials and shortens health intervals. Production keeps the image defaults.
 
 ## Dependency Security
 

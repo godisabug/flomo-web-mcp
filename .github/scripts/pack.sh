@@ -13,3 +13,13 @@ if grep -Ev '^package/\.env\.example$' "$stage/files" | grep -E '/(\.env([./]|$)
   echo "Unexpected private or development files in package." >&2
   exit 1
 fi
+
+# Resolve both the SDK and the library outside the checkout.
+cp tests/installed.mjs "$stage/"
+(
+  cd "$stage"
+  echo '{"private":true}' > package.json
+  npm install --ignore-scripts --no-audit --no-fund --prefer-online "$RUNNER_TEMP/release.tgz"
+  node installed.mjs
+)
+sha256sum "$RUNNER_TEMP/release.tgz"
