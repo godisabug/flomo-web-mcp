@@ -803,7 +803,7 @@ it("isolates ChatGPT registration, code exchange, refresh and revocation from Cl
   ).toBe(200);
 });
 
-it("reviews three years identically over stdio and authenticated HTTP with zero writes", async () => {
+it.each(["automatic", "explicit"])("reviews three years over stdio and OAuth with %s sync and zero writes", async (mode) => {
   const slugs = ["2022", "2023", "2024"].flatMap((year) =>
     Array.from({ length: 42 }, (_, i) => year + "-" + String(i + 10)),
   );
@@ -813,6 +813,7 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
     created_at: slug.slice(0, 4) + "-01-01T00:00:00+08:00",
     updated_at: 1710000000 + i,
   }));
+  rows[100].content += " unique-match";
   rows.push(
     { ...rows[0], slug: "skip", content: "decision #work/team #private/a" },
     { ...rows[0], slug: "outside", created_at: "2025-01-01T00:00:00+08:00" },
@@ -821,7 +822,12 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
   const positions: Array<[string | null, string | null]> = [];
   const upstream = createServer((req, res) => {
     if (req.method !== "GET") writes++;
-    const params = new URL(req.url!, "http://localhost").searchParams;
+    const url = new URL(req.url!, "http://localhost");
+    if (url.pathname.endsWith("/latest_updated_desc")) {
+      res.end(JSON.stringify({ data: rows.slice(-1) }));
+      return;
+    }
+    const params = url.searchParams;
     positions.push([params.get("latest_slug"), params.get("latest_updated_at")]);
     const offset = rows.findIndex((r) => r.slug === params.get("latest_slug")) + 1;
     res.end(JSON.stringify({ data: rows.slice(offset, offset + Number(params.get("limit") ?? 200)) }));
@@ -857,13 +863,33 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
         expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
         const scope = "all_synced_notes";
         positions.length = 0;
-        expect(await call("sync_notes", { pageSize: 60, maxPages: 1 })).toMatchObject({ complete: false });
-        expect(await call("sync_notes", {})).toMatchObject({ complete: true });
-        expect(positions).toHaveLength(2);
-        expect(positions[1]).toEqual([rows[59].slug, String(rows[59].updated_at)]);
+        const unique = { scope, query: "unique-match", projection: "metadata" };
+        if (mode === "automatic") {
+          expect((await call("list_notes", {})).items[0].slug).toBe("outside");
+          expect(await call("get_sync_status", {})).toMatchObject({ synced: false });
+          expect(positions).toHaveLength(0);
+          expect(await call("search_notes", unique)).toMatchObject({
+            refresh: { ok: true }, scope: { complete: true }, items: [{ slug: "2024-26" }],
+          });
+          expect(positions).toHaveLength(1);
+        } else {
+          expect(await call("sync_notes", { pageSize: 60, maxPages: 1 })).toMatchObject({
+            complete: false, stopReason: "max_pages",
+          });
+          expect(await call("search_notes", unique)).toMatchObject({
+            scope: { complete: false }, page: { hasMore: false }, items: [],
+          });
+          expect(await call("sync_notes", {})).toMatchObject({ complete: true, stopReason: "end" });
+          expect(positions).toHaveLength(2);
+          expect(positions[1]).toEqual([rows[59].slug, String(rows[59].updated_at)]);
+          expect(await call("search_notes", unique)).toMatchObject({
+            scope: { complete: true }, items: [{ slug: "2024-26" }],
+          });
+        }
         expect((await call("search_notes", { scope, query: "absent-keyword" })).items).toEqual([]);
         for (const name of ["list_notes", "search_notes"]) {
           const seen: string[] = [];
+          let pages = 0;
           let cursor: string | undefined;
           do {
             const result = await call(name, {
@@ -885,8 +911,11 @@ it("reviews three years identically over stdio and authenticated HTTP with zero 
               seen.push(item.slug);
             }
             expect(seen.length).toBeLessThanOrEqual(slugs.length);
+            pages++;
             cursor = result.page.nextCursor;
+            expect(result.page.hasMore).toBe(Boolean(cursor));
           } while (cursor);
+          expect(pages).toBe(4);
           expect(seen).toEqual(slugs);
         }
         expect((await call("get_note", { scope, slug: "2022-10" })).memo).toMatchObject({
@@ -991,19 +1020,33 @@ it.runIf(process.env.FLOMO_COMPOSE_SMOKE === "1")(
       );
       expect(signed.status).toBe(200);
       const first = (await signed.json()) as { access_token: string; refresh_token: string };
-      const client = await remoteClient(first.access_token);
-      try {
-        expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
-        const result = await client.callTool({ name: "list_notes", arguments: {} });
-        expect(JSON.stringify(result.content)).toContain("compose-fixture");
-      } finally {
-        await client.close();
-      }
+      // The loopback fixture lives inside the disposable server and dies on recreation.
+      const verifyColdRead = async (access: string) => {
+        await compose("exec", "-d", "server", "node", "-e", `
+          require("node:http").createServer((req,res) => {
+            if (req.method !== "GET") return res.writeHead(405).end();
+            res.end(JSON.stringify({data:[{slug:"compose-fixture",content:"sample",updated_at:1710000000}]}));
+          }).listen(8999,"127.0.0.1");
+        `);
+        await vi.waitFor(() => compose("exec", "-T", "server", "node", "-e",
+          'fetch("http://127.0.0.1:8999/").then(r => r.json())'), { timeout: 10000, interval: 250 });
+        const client = await remoteClient(access);
+        try {
+          expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_note");
+          expect(await tool(client, "get_sync_status")).toMatchObject({ synced: false, totalCached: 0 });
+          const result = await tool(client, "search_notes", { scope: "all_synced_notes", query: "sample" });
+          expect(result.items?.map((item: { slug: string }) => item.slug)).toEqual(["compose-fixture"]);
+          expect(await tool(client, "get_sync_status")).toMatchObject({ synced: true, totalCached: 1 });
+        } finally {
+          await client.close();
+        }
+      };
+      await verifyColdRead(first.access_token);
       await compose("up", "-d", "--wait", "--force-recreate", "--no-build", "--pull", "never");
       const response = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token }, secret);
       expect(response.status).toBe(200);
       const renewed = (await response.json()) as { access_token: string };
-      expect((await callMcp(renewed.access_token)).status).toBe(200);
+      await verifyColdRead(renewed.access_token);
     } finally {
       base = localBase;
     }

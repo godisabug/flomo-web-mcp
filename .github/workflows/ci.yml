@@ -88,11 +88,6 @@ jobs:
           printf "FLOMO_TEST_SECRET=%s\n" "$secret" >>"$GITHUB_ENV"
           docker compose build server
           docker compose up -d --wait --wait-timeout 90 --no-build --pull never
-          docker compose exec -d server node -e '
-            require("node:http").createServer((req,res) => {
-              if (req.method !== "GET") return res.writeHead(405).end()
-              res.end(JSON.stringify({data:[{slug:"compose-fixture",content:"sample"}]}))
-            }).listen(8999,"127.0.0.1")'
       - name: Check container access and login recovery
         run: npm test -- tests/remote/app.test.ts -t "Compose gateway"
         env:
