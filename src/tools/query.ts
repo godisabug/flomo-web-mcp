@@ -8,6 +8,7 @@ import type { FlomoReadClient, SyncNotesStatus } from "../types/flomo.js";
 import { parseDateTimeInTimeZone } from "../utils/time.js";
 import { FlomoRequestError } from "../utils/errors.js";
 import { allSyncedNotesScope, limitSchema, recentNotesScope, scopeSchema, toPublicMemos } from "./common.js";
+import { notePage, projections } from "./notePage.js";
 import { loadHistory, sameHistory } from "./history.js";
 
 const isoTime = z.iso.datetime({ offset: true });
@@ -21,9 +22,9 @@ const timestamp = z
   .optional();
 export const queryFields = {
   projection: z
-    .enum(["metadata", "full"])
+    .enum(projections)
     .optional()
-    .describe("Return only slug, tags, URL and dates, or full notes (default)."),
+    .describe("auto (default) returns full text when it fits, otherwise previews. Preview shows up to 160 characters near a match. For a complete summary start with full and follow every page. Use metadata for references only."),
   createdFrom: timestamp.describe("Inclusive creation time, ISO 8601 with offset."),
   createdTo: timestamp.describe("Exclusive creation time, ISO 8601 with offset."),
   updatedFrom: timestamp.describe("Inclusive update time, ISO 8601 with offset."),
@@ -47,7 +48,7 @@ interface Continuation {
   key: string;
   offset: number;
   identity?: WeakRef<readonly Memo[]>;
-  revision: string;
+  revision?: string;
   generation?: number;
   expiresAt?: number;
   refresh?: Awaited<ReturnType<typeof loadHistory>>["refresh"];
@@ -87,11 +88,39 @@ function normalize(args: Query) {
     updated,
     sortBy,
     order,
-    projection: args.projection ?? "full",
+    projection: args.projection ?? "auto",
   };
 }
 
 type Conditions = ReturnType<typeof normalize>;
+
+// Only server-owned clients keep their arrays private and replace them on changes.
+// Per-client weak keys let old snapshots disappear even while cursors are outstanding.
+type Selection = ReturnType<typeof select>;
+const managed = new WeakMap<FlomoReadClient, WeakMap<readonly Memo[], Map<string, Selection>>>();
+
+export function enableSelectionCache(client: FlomoReadClient) {
+  managed.set(client, new WeakMap());
+}
+
+function cachedSelection(client: FlomoReadClient, items: readonly Memo[], conditions: Conditions) {
+  const snapshots = managed.get(client);
+  if (!snapshots) return select(items, conditions);
+  const { limit, projection, ...filters } = conditions;
+  const key = JSON.stringify(filters);
+  let cache = snapshots.get(items);
+  if (!cache) {
+    cache = new Map();
+    snapshots.set(items, cache);
+  }
+  let result = cache.get(key);
+  if (!result) {
+    result = select(items, conditions, Date.parse);
+    if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+    cache.set(key, result);
+  }
+  return result;
+}
 
 // Even with stable identity, library callers can mutate a batch or a memo in place.
 function fingerprint(items: readonly Memo[]) {
@@ -151,7 +180,7 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
       identity,
       generation,
       expiresAt: scope === "recent_notes" ? (prior?.expiresAt ?? Date.now() + CACHE_TTL_MS) : undefined,
-      revision: prior?.revision ?? fingerprint(items),
+      revision: identity && managed.has(client) ? undefined : prior?.revision ?? fingerprint(items),
       refresh,
       status: prior?.status ?? status,
     });
@@ -160,15 +189,16 @@ async function readPageSource(client: FlomoReadClient, conditions: Conditions, c
   return { items, offset, refresh, status, continueAt, prior, generation, identity };
 }
 
-function select(items: readonly Memo[], conditions: Conditions) {
+// Server-owned memos already carry validated UTC ISO dates. External clients can supply arbitrary strings.
+function select(items: readonly Memo[], conditions: Conditions, parse = (value: string) => parseDateTimeInTimeZone(value, "UTC")) {
   const { query, filters, tagMode, created, updated, sortBy, order } = conditions;
   const candidates = items.filter((item) => matchesTags(item, filters, tagMode));
   const found = query === undefined ? candidates : matchingMemos(candidates, query);
   let excludedInvalidTime = 0;
   const ranked: { item: Memo; time: number }[] = [];
   for (const item of found) {
-    const c = created || sortBy === "createdAt" ? parseDateTimeInTimeZone(item.createdAt, "UTC") : NaN;
-    const u = updated || sortBy === "updatedAt" ? parseDateTimeInTimeZone(item.updatedAt, "UTC") : NaN;
+    const c = created || sortBy === "createdAt" ? parse(item.createdAt) : NaN;
+    const u = updated || sortBy === "updatedAt" ? parse(item.updatedAt) : NaN;
     if ((created && !Number.isFinite(c)) || (updated && !Number.isFinite(u))) {
       excludedInvalidTime++;
       continue;
@@ -231,19 +261,19 @@ export async function queryNotes(client: FlomoReadClient, args: Query) {
     if (prior) expired();
     throw new FlomoRequestError("REMOTE_CHANGED", "读取期间笔记快照已变化，请重新查询。");
   }
-  if (prior && fingerprint(items) !== prior.revision) expired();
-  const { matches, excludedInvalidTime } = select(items, conditions);
-  const end = offset + limit;
+  if (prior?.revision !== undefined && fingerprint(items) !== prior.revision) expired();
+  const { matches, excludedInvalidTime } = cachedSelection(client, items, conditions);
+  const selected = notePage(matches.slice(offset, offset + limit), conditions.projection, conditions.query);
+  const end = offset + selected.items.length;
   const hasMore = matches.length > end;
   const nextCursor = hasMore ? continueAt(end) : undefined;
-  const selected = matches.slice(offset, end);
   return {
     ok: true,
     excludedInvalidTime,
-    items:
-      args.projection === "metadata"
-        ? selected.map(({ slug, tags, url, createdAt, updatedAt }) => ({ slug, tags, url, createdAt, updatedAt }))
-        : toPublicMemos(selected),
+    ...selected,
+    ...(selected.projection === "preview" && {
+      guidance: "Previews may omit text and attachment details. Use get_note with the same scope for selected originals, or restart with projection full and follow every page for a complete summary.",
+    }),
     refresh,
     scope: scope === "all_synced_notes" ? allSyncedNotesScope(status.complete, status.syncedAt) : recentNotesScope(),
     page: { hasMore, nextCursor },

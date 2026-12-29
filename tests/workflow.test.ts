@@ -992,3 +992,210 @@ it("preserves authentication errors if local storage is also unavailable", async
     error: { code: "AUTH_EXPIRED" },
   });
 });
+
+it("reuses the time zone formatter across a weekly batch and returns bounded previews", async () => {
+  const client = await instance(true).connect();
+  const prefix = "测".repeat(159) + "🌱";
+  const data = Array.from({ length: 101 }, (_, i) => ({
+    slug: String(i).padStart(3, "0"),
+    content: i === 100 ? prefix : prefix + "tail",
+    created_at: "2026-12-22 12:00:00",
+    updated_at: "2026-12-22 12:00:00",
+  }));
+  const upstream = vi.fn(async () => page(...data));
+  vi.stubGlobal("fetch", upstream);
+  const args = { createdFrom: "2026-12-21T00:00:00+08:00", createdTo: "2026-12-28T00:00:00+08:00", limit: 100 };
+  const formatter = vi.spyOn(Intl, "DateTimeFormat");
+  try {
+    const full = await call(client, "list_notes", { ...args, projection: "full" });
+    expect(full.items[0].content).toBe(prefix + "tail");
+    expect(formatter.mock.calls.length).toBeLessThan(10);
+  } finally {
+    formatter.mockRestore();
+  }
+  const preview = { ...args, limit: 40, projection: "preview" };
+  const first = await call(client, "list_notes", preview);
+  expect(first.items).toHaveLength(40);
+  expect(first.items[0]).toMatchObject({ preview: prefix, truncated: true });
+  expect(JSON.stringify(first.items)).not.toContain("tail");
+  const middle = await call(client, "list_notes", { ...preview, cursor: first.page.nextCursor });
+  const last = await call(client, "list_notes", { ...preview, cursor: middle.page.nextCursor });
+  expect(last.items.slice(-1)).toMatchObject([{ slug: "100", preview: prefix, truncated: false }]);
+  expect(last.scope.complete).toBe(false);
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+it("adapts to serialized bytes, finds late hits and pages full text without skipping rows", async () => {
+  const client = await instance(true).connect();
+  const data = Array.from({ length: 7 }, (_, i) => ({
+    ...row(String(i)),
+    content: "测".repeat(4500) + "Needle" + "🌱".repeat(80),
+  }));
+  const upstream = vi.fn(async () => page(...data));
+  vi.stubGlobal("fetch", upstream);
+  const small = await call(client, "list_notes", { limit: 2 });
+  expect(small.items[0].content).toBe(data[0].content);
+  const bulk = await call(client, "list_notes");
+  expect(bulk.projection).toBe("preview");
+  expect(bulk.items).toHaveLength(7);
+  const search = await call(client, "search_notes", { query: "needle" });
+  expect(search.items[0].preview).toContain("Needle");
+  expect(search.items[0].truncated).toBe(true);
+  expect(search.items[0]).not.toHaveProperty("content");
+  const all = [];
+  let cursor;
+  do {
+    const result = await call(client, "list_notes", { projection: "full", cursor });
+    expect(Buffer.byteLength(JSON.stringify(result.items))).toBeLessThanOrEqual(32768);
+    all.push(...result.items);
+    cursor = result.page.nextCursor;
+    if (cursor) expect((await call(client, "list_notes", { cursor })).error.code).toBe("CURSOR_EXPIRED");
+  } while (cursor);
+  expect(all.map(({ slug, content }) => ({ slug, content }))).toEqual(data.map(({ slug, content }) => ({ slug, content })));
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+it("bounds preview pages and preserves single oversized notes on explicit full reads", async () => {
+  const client = await instance(true).connect();
+  const data = Array.from({ length: 100 }, (_, i) => ({
+    ...row(String(i).padStart(3, "0")),
+    content: "🌱".repeat(i === 0 ? 10000 : 200),
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => page(...data)));
+  const slugs = [];
+  let cursor;
+  do {
+    const result = await call(client, "list_notes", { limit: 100, cursor });
+    expect(Buffer.byteLength(JSON.stringify(result.items))).toBeLessThanOrEqual(32768);
+    slugs.push(...result.items.map((item: { slug: string }) => item.slug));
+    cursor = result.page.nextCursor;
+  } while (cursor);
+  expect(slugs).toEqual(data.map((item) => item.slug));
+  const full = await call(client, "list_notes", { projection: "full" });
+  expect(full.items).toMatchObject([{ content: data[0].content }]);
+  expect(full.page.hasMore).toBe(true);
+  expect((await call(client, "get_note", { slug: "000" })).memo.content).toBe(data[0].content);
+});
+
+it("reports fileCount for attachments in preview mode and preserves files on full reads", async () => {
+  const client = await instance(true).connect();
+  const files = [
+    { id: "f1", type: "image", name: "photo.png", url: "https://example.com/photo.png" },
+    { id: "f2", type: "audio", name: "voice.m4a", url: "https://example.com/voice.m4a" },
+  ];
+  const data = [
+    {
+      ...row("image-only"),
+      content: "",
+      files,
+    },
+    {
+      ...row("text-and-file"),
+      content: "with attachment",
+      files: [files[0]],
+    },
+    {
+      ...row("plain"),
+      content: "测".repeat(12000),
+    },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async () => page(...data)));
+
+  const explicitPreview = await call(client, "list_notes", { projection: "preview", limit: 10 });
+  expect(explicitPreview.projection).toBe("preview");
+  expect(explicitPreview.guidance).toContain("attachment details");
+  const bySlug = (result: { items: Array<Record<string, unknown>> }) =>
+    new Map(result.items.map((item) => [item.slug, item]));
+  const previewMap = bySlug(explicitPreview);
+  expect(previewMap.get("image-only")).toMatchObject({ preview: "", truncated: false, fileCount: 2 });
+  expect(previewMap.get("image-only")).not.toHaveProperty("files");
+  expect(previewMap.get("text-and-file")).toMatchObject({ preview: "with attachment", truncated: false, fileCount: 1 });
+  expect(previewMap.get("text-and-file")).not.toHaveProperty("files");
+  expect(previewMap.get("plain")).toMatchObject({ truncated: true });
+  expect(previewMap.get("plain")).not.toHaveProperty("fileCount");
+
+  // Auto mode exceeds 32 KiB because of "plain" (12000 CJK chars ~ 36 KB UTF-8) and falls back to preview.
+  const autoFallback = await call(client, "list_notes", { limit: 10 });
+  expect(autoFallback.projection).toBe("preview");
+  expect(autoFallback.guidance).toContain("attachment details");
+  const autoMap = bySlug(autoFallback);
+  expect(autoMap.get("image-only")).toMatchObject({ preview: "", truncated: false, fileCount: 2 });
+  expect(autoMap.get("image-only")).not.toHaveProperty("files");
+  expect(autoMap.get("text-and-file")).toMatchObject({ fileCount: 1 });
+  expect(autoMap.get("text-and-file")).not.toHaveProperty("files");
+  expect(autoMap.get("plain")).not.toHaveProperty("fileCount");
+
+  const meta = await call(client, "list_notes", { projection: "metadata", limit: 10 });
+  expect(bySlug(meta).get("image-only")).not.toHaveProperty("fileCount");
+  expect(bySlug(meta).get("image-only")).not.toHaveProperty("files");
+
+  const fullItems: Array<Record<string, unknown>> = [];
+  let cursor: string | undefined;
+  do {
+    const full = await call(client, "list_notes", { projection: "full", limit: 10, cursor });
+    expect(full.projection).toBe("full");
+    fullItems.push(...full.items);
+    cursor = full.page.nextCursor;
+  } while (cursor);
+  const fullMap = new Map(fullItems.map((item) => [item.slug, item]));
+  expect(fullMap.get("image-only")).toMatchObject({ content: "", files });
+  expect(fullMap.get("text-and-file")).toMatchObject({ content: "with attachment", files: [files[0]] });
+
+  expect((await call(client, "get_note", { slug: "image-only" })).memo).toMatchObject({ content: "", files });
+});
+
+it("reuses ranking and avoids serializing the whole batch on managed cursor reads", async () => {
+  const { createServerClients } = await import("../src/server.js");
+  const { queryNotes } = await import("../src/tools/query.js");
+  const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer synthetic" });
+  const { readClient } = createServerClients(config);
+  vi.stubGlobal("fetch", vi.fn(async () => page(...Array.from({ length: 120 }, (_, i) => row(String(i))))));
+  const args = { limit: 1, projection: "metadata" as const };
+  const first = await queryNotes(readClient, args);
+  if (!("page" in first) || !first.page.nextCursor) throw new Error("missing first cursor");
+  const stringify = vi.spyOn(JSON, "stringify");
+  const parse = vi.spyOn(Date, "parse");
+  try {
+    const second = await queryNotes(readClient, { ...args, cursor: first.page?.nextCursor });
+    const calls = [stringify.mock.calls.length, parse.mock.calls.length];
+    expect(calls[0]).toBeLessThan(10);
+    expect(calls[1]).toBe(0);
+    expect(second.items[0].slug).toBe("1");
+  } finally {
+    stringify.mockRestore();
+    parse.mockRestore();
+  }
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60000);
+  try {
+    await expect(queryNotes(readClient, { ...args, cursor: first.page?.nextCursor })).rejects.toMatchObject({
+      code: "CURSOR_EXPIRED",
+    });
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("isolates managed history across clients, filters, and committed replacements", async () => {
+  const { createServerClients } = await import("../src/server.js");
+  const { queryNotes } = await import("../src/tools/query.js");
+  const config = loadEnv({ FLOMO_AUTHORIZATION: "Bearer synthetic" });
+  const a = createServerClients(config).readClient;
+  const b = createServerClients(config).readClient;
+  const upstream = vi.fn()
+    .mockResolvedValueOnce(page(row("a"), row("b")))
+    .mockResolvedValueOnce(page(row("c")))
+    .mockResolvedValueOnce(page(row("d")));
+  vi.stubGlobal("fetch", upstream);
+  const args = { scope: "all_synced_notes" as const, limit: 1 };
+  const first = await queryNotes(a, args);
+  if (!("page" in first) || !first.page.nextCursor) throw new Error("missing first cursor");
+  const next = { ...args, cursor: first.page.nextCursor };
+  expect((await queryNotes(b, args)).items.map(item => item.slug)).toEqual(["c"]);
+  await expect(queryNotes(b, next)).rejects.toMatchObject({ code: "CURSOR_EXPIRED" });
+  expect((await queryNotes(a, { ...args, query: "absent" })).items).toEqual([]);
+  expect((await queryNotes(a, next)).items[0].slug).toBe("b");
+  await a.syncAll({ full: true });
+  await expect(queryNotes(a, next)).rejects.toMatchObject({ code: "CURSOR_EXPIRED" });
+  expect((await queryNotes(a, args)).items[0].slug).toBe("d");
+  expect(upstream).toHaveBeenCalledTimes(3);
+});

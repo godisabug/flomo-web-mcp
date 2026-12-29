@@ -59,8 +59,12 @@ export function parseDateTimeInTimeZone(value: string, timezone: string): number
   return wallClockAsUtc - getTimeZoneOffsetMinutes(timezone, new Date(firstGuess)) * 60_000;
 }
 
-export function getTimeZoneOffsetMinutes(timezone: string, date: Date): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
+// Keep only the last formatter. Offsets still depend on each instant (DST).
+let cached: { timezone: string; formatter: Intl.DateTimeFormat } | undefined;
+
+function formatterFor(timezone: string): Intl.DateTimeFormat {
+  if (cached?.timezone === timezone) return cached.formatter;
+  const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
     month: "2-digit",
@@ -69,7 +73,13 @@ export function getTimeZoneOffsetMinutes(timezone: string, date: Date): number {
     minute: "2-digit",
     second: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(date);
+  });
+  cached = { timezone, formatter };
+  return formatter;
+}
+
+export function getTimeZoneOffsetMinutes(timezone: string, date: Date): number {
+  const parts = formatterFor(timezone).formatToParts(date);
 
   const values = new Map(parts.map((part) => [part.type, part.value]));
   const utcMilliseconds = Date.UTC(

@@ -9,7 +9,7 @@ export function registerSearchNotesTool(server: McpServer, readClient: FlomoRead
     "search_notes",
     {
       title: "Search flomo notes",
-      description: "Search recent flomo notes by keyword, or the local all-notes sync cache when requested.",
+      description: "Search full text and tags in recent notes by default. For large results auto shows matching excerpts. Follow page.nextCursor and check scope.complete. For exhaustive summaries use all_synced_notes and full.",
       inputSchema: {
         query: z.string().min(1).describe("Case-insensitive keyword matched against memo content and tags."),
         ...queryFields,

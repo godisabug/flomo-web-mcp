@@ -6,9 +6,17 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
+### Changed
+
+- Default `projection` for `list_notes` and `search_notes` changed from `full` to `auto`.
+
+### Added
+
 - Advertise the remote connector as flomo with PNG and SVG icons.
 - Allow a separate ChatGPT login on the same read-only Worker with `OAUTH_CHATGPT=true`. Tested with simulated clients in local workerd.
 - Add an experimental read-only [Workers Free connector](docs/workers.md#english) with SQLite-backed OAuth grants and bounded history sync. Verified public SDK reads, token rotation, revocation and refresh after redeployment. Claude Free browser setup remains unverified.
+- Adapt list and search pages to a 32 KiB item budget with automatic previews, keyword excerpts, `fileCount` indicators for memos with attachments, and explicit full-text pagination.
+- Reuse ranked results per private server snapshot across pages. Keep mutation checks for library clients and reuse the time zone formatter across batch reads.
 
 ## 0.3.0
 

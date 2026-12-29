@@ -7,6 +7,7 @@ import { BearerFlomoWriteClient } from "./clients/flomoWriteClient.js";
 import { registerCreateNoteTool } from "./tools/createNote.js";
 import { registerGetNoteTool } from "./tools/getNote.js";
 import { jsonToolResponse } from "./tools/common.js";
+import { enableSelectionCache } from "./tools/query.js";
 import { registerListNotesTool } from "./tools/listNotes.js";
 import { registerListTagsTool } from "./tools/listTags.js";
 import { registerRandomNoteTool } from "./tools/randomNote.js";
@@ -28,13 +29,20 @@ export function createFlomoClients(config: EnvConfig): FlomoClients {
   return { readClient, writeClient };
 }
 
+// Internal factory for adapters that never expose mutable batches to library callers.
+export function createServerClients(config: EnvConfig): FlomoClients {
+  const clients = createFlomoClients(config);
+  enableSelectionCache(clients.readClient);
+  return clients;
+}
+
 /**
  * Creates an MCP server with all flomo tools. Pass the same `clients` to several servers to let
  * them share one Session Sync Cache, for example one server per HTTP session.
  */
 export function createFlomoMcpServer(
   config: EnvConfig,
-  clients: FlomoClients = createFlomoClients(config),
+  clients: FlomoClients = createServerClients(config),
   display?: Pick<Implementation, "title" | "icons">,
 ): McpServer {
   const server = new McpServer({

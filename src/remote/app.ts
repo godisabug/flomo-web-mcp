@@ -4,7 +4,8 @@ import { metadataHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/
 import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createFlomoClients, createFlomoMcpServer, type EnvConfig, type FlomoClients } from "../lib.js";
+import { createServerClients } from "../server.js";
+import { createFlomoMcpServer, type EnvConfig, type FlomoClients } from "../lib.js";
 import { connectorTitle, iconPath, connectorIcon, iconPng } from "./identity.js";
 import type { GrantStorage } from "./grants.js";
 import type { ConnectorConfig } from "./config.js";
@@ -32,7 +33,7 @@ export function createApp({ connector, flomo, clients, now, grantStorage }: AppO
   });
   // One set of flomo clients for the whole process, so the Session Sync Cache built by sync_notes
   // stays available across requests. Every request gets its own MCP server around it.
-  const flomoClients = clients ?? createFlomoClients(flomo);
+  const flomoClients = clients ?? createServerClients(flomo);
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(connector.mcpUrl);
 
   const app = express();
