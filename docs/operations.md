@@ -46,9 +46,9 @@ The public SDK test used the Claude callback. Verify authorization, tool discove
 
 ## ChatGPT (experimental)
 
-启用后，授权服务器按 [RFC 9207](https://developers.openai.com/apps-sdk/build/auth/) 在成功和错误回调中返回与发现文档一致的 `iss`。新建插件使用固定回调。若显示带有独立 ID 的回调，先核对线上发现文档，再重新创建插件。不要放宽回调白名单。
+启用后，授权服务器按 [RFC 9207](https://developers.openai.com/apps-sdk/build/auth/) 在成功和错误回调中返回与发现文档一致的 `iss`。旧的 Docker/Node.js 实例需先更新并重建至支持 RFC 9207 的版本，再启用 `OAUTH_CHATGPT=true` 并确认 `/.well-known/oauth-authorization-server` 返回 `authorization_response_iss_parameter_supported: true`。新建插件使用固定回调。若显示带有独立 ID 的回调，先核对线上发现文档，再重新创建插件。不要放宽回调白名单。
 
-With ChatGPT enabled, successful and error redirects include the exact advertised issuer as `iss`. If a new plugin shows a callback-specific ID, verify live issuer metadata before recreating the plugin. Keep the exact callback allowlist.
+With ChatGPT enabled, successful and error redirects include the exact advertised issuer as `iss`. Update and rebuild existing Docker/Node.js instances to a revision with RFC 9207 support before enabling `OAUTH_CHATGPT=true` and verifying `authorization_response_iss_parameter_supported: true` at `/.well-known/oauth-authorization-server`. If a new plugin shows a callback-specific ID, verify live issuer metadata before recreating the plugin. Keep the exact callback allowlist.
 
 以下设置适用于 Node.js、Docker 和 [Workers](workers.md#可选接入-chatgpt) 部署。仅在 App 允许自定义 MCP 并使用下列精确回调时，设置 OAUTH_CHATGPT=true 和连接密码，重启后在同一地址分别授权。动态注册将每个客户端绑定到一个回调。撤销单次登录不会撤销其他登录。两个 App 仍共享笔记范围。停用时先撤销，再关闭开关。
 

@@ -25,6 +25,15 @@ export default {
 export class Connector extends DurableObject {
   fetch(request) {
     const origin = new URL(request.url).origin;
+    const configured = this.env.PUBLIC_URL?.trim();
+    let expectedOrigin;
+    if (configured) {
+      expectedOrigin = parseConfiguredOrigin(configured);
+      if (!expectedOrigin) {
+        return new Response("PUBLIC_URL must be an https origin.", { status: 503 });
+      }
+      if (origin !== expectedOrigin) return new Response(null, { status: 403 });
+    }
     if (!this.app) {
       const password = this.env.OAUTH_APPROVAL_PASSWORD?.trim();
       if (!password || password.length < 12 || !this.env.FLOMO_AUTHORIZATION?.trim()) {
@@ -43,8 +52,9 @@ export class Connector extends DurableObject {
         kv.delete("grants");
         kv.put("approvalTag", tag);
       }
+      const publicOrigin = expectedOrigin ?? origin;
       const connector = loadConnectorConfig({
-        PUBLIC_URL: origin,
+        PUBLIC_URL: publicOrigin,
         OAUTH_CHATGPT: this.env.OAUTH_CHATGPT,
         OAUTH_CLIENT_ID: "claude",
         OAUTH_CLIENT_SECRET: secret,
@@ -54,10 +64,23 @@ export class Connector extends DurableObject {
       flomo.syncPageLimit = 10;
       flomo.rejectRedirects = true;
       this.app = createApp({ connector, flomo, grantStorage: kv });
-      this.origin = origin;
+      this.origin = publicOrigin;
     }
     if (origin !== this.origin) return new Response(null, { status: 403 });
-    if (new URL(request.url).pathname === "/") return new Response(origin + "/mcp");
+    if (new URL(request.url).pathname === "/") return new Response(this.origin + "/mcp");
     return current.run(this.app, () => handleAsNodeRequest(8080, request));
   }
+}
+
+function parseConfiguredOrigin(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    return undefined;
+  }
+  return url.origin;
 }

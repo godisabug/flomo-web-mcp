@@ -1368,3 +1368,49 @@ it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores
   await chat.verifyDenied();
   expect(stats.unexpected).toBe(0);
 }, 30000);
+
+it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("pins PUBLIC_URL before initializing a fresh workerd Durable Object", async ({ onTestFinished }) => {
+  const path = "../worker/runtime.mjs";
+  const { startWorker } = await import(path);
+  const dir = mkdtempSync(join(tmpdir(), "worker-origin-"));
+  const stats = { unexpected: 0, recent: 0, pages: 0, redirect: false };
+  const canonical = "https://flomo.example.com";
+  const secondary = "https://fixture.example.workers.dev";
+  let worker: ReturnType<typeof startWorker> | undefined;
+  onTestFinished(async () => {
+    await worker?.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function restart(publicUrl?: string) {
+    await worker?.dispose();
+    worker = startWorker(dir, stats, APPROVAL_PASSWORD, false, publicUrl);
+  }
+  base = canonical;
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => worker!.dispatchFetch(String(url), init));
+
+  for (const invalid of [
+    "http://flomo.example.com",
+    "https://user:pass@flomo.example.com",
+    "https://flomo.example.com/mcp",
+    "https://flomo.example.com/?a=1",
+    "https://flomo.example.com/#frag",
+    "not-a-url",
+  ]) {
+    await restart(invalid);
+    const res = await fetch(canonical + "/");
+    expect(res.status, invalid).toBe(503);
+  }
+
+  await restart(canonical);
+  expect((await fetch(secondary + "/")).status).toBe(403);
+  expect((await fetch(secondary + "/mcp", { method: "POST" })).status).toBe(403);
+  expect(await (await fetch(canonical + "/")).text()).toBe(canonical + "/mcp");
+  const app = await connectApp(CLAUDE_REDIRECT_URI, canonical + "/mcp");
+  await app.read({ limit: 1 });
+
+  await restart(canonical);
+  expect((await fetch(secondary + "/mcp", { method: "POST" })).status).toBe(403);
+  await app.renew();
+  await app.read({ limit: 1 });
+  expect(stats.unexpected).toBe(0);
+}, 30000);
