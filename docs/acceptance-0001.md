@@ -1,6 +1,6 @@
 # 第一阶段验收记录与 0.3.0 发布缺口
 
-最新进展见[0.3.0 候选包验收记录](acceptance-0002.md)。下文保留第一阶段核对时的状态。
+最新进展见[0.3.0 发布与 App 验收记录](acceptance-0002.md)。下文保留第一阶段核对时的状态。
 
 2026-12-27 核对 [#41](https://github.com/godisabug/flomo-web-mcp/issues/41) 下 #42–#57 的公开验收条件。主线为 `edeed4e`，本地整理分支为 `b1302ee`。下表是关闭建议，GitHub 上的 16 项均仍开放。后续任务见[规格 0002](specs/0002-release-and-app-validation.md)及 [#60](https://github.com/godisabug/flomo-web-mcp/issues/60)。
 
@@ -16,8 +16,8 @@
 | #45 自托管 | 待补证 | [配置测试](../tests/deploy.test.ts)和 [Compose CI](https://github.com/godisabug/flomo-web-mcp/actions/runs/52024371940/job/160855817959) 已通过。仍缺更新 Web 凭据、撤销、升级、卸载的连贯演练及脱敏结果。 |
 | #46 Render | 未实测 | [模板](../render.yaml)与[运维指南](operations.md)已列费用和配置。缺少实际部署至首条合成笔记的耗时、账号和设备记录。 |
 | #47 Claude | 未实测 | [SDK 测试](../tests/remote/app.test.ts#L705)覆盖重启后刷新、空缓存和撤销。待用真实 App 完成授权、阅读、刷新、撤销和重连。 |
-| #48 ChatGPT | 未实测 | [独立授权测试](../tests/remote/app.test.ts#L747)覆盖跨客户端拒绝及单端撤销。待同一实例上实测两个 App 的读取、重建恢复和互不影响。 |
-| #49 Workers | 评估通过 | [评估记录](workers.md)区分 Node 合成负载实测、费用估算和未测的隔离环境。暂缓生产支持。 |
+| #48 ChatGPT | 网页版首读通过 | 2026-12-27 · Windows Edge 创建个人插件、OAuth 授权和真实对话首读通过。[Workers Free 验收](workers.md#chatgpt-网页版首读--chatgpt-web)区分网页实测和 SDK 结果。真实 App 刷新、重建恢复、单端撤销和重连待验。 |
+| #49 Workers | 评估通过 | [评估记录](workers.md)区分 Node 基准、本机 workerd 验证和未测的云端配额。暂缓生产支持。 |
 | #50 覆盖范围 | 通过 | [状态和分页测试](../tests/workflow.test.ts#L101)验证本地状态零请求，以及“部分覆盖但匹配已尽”和“完整覆盖仍有余页”。 |
 | #51 按需历史同步 | 通过 | [SDK 用例](../tests/workflow.test.ts#L131)验证近期路径、首次历史查询、过期回退及无快照失败。并发合并和部分续读另有缓存测试。双传输的冷启动回归列入下一阶段。 |
 | #52 游标 | 通过 | [分页测试](../tests/workflow.test.ts#L162)覆盖条件及工具变化、跨实例、快照替换、创建回填和续页不刷新。 |
@@ -39,4 +39,4 @@
 1. 先将独立安装检查纳入 CI，确保发布前检查与待发布文件使用同一份 tarball。补双授权并发、双传输首次历史查询、唯一命中在未同步页以及 Compose 重建后冷缓存重读。保留原显式续读用例。
 2. 按 [#14](https://github.com/godisabug/flomo-web-mcp/issues/14) 落实已公告的 Node.js 22.12 下限。当前 engines 仍为 20.19，启动只告警。同步调整最低版本 CI、依赖升级限制、双仓共享 README 和指纹、破坏性变更及迁移说明，协调 CLI 版本。
 3. 固定候选提交、版本、运行时和包摘要，重跑安装、旧配置迁移、权限及依赖审计。现有实测不能代替最终候选包验收。
-4. 真实 App 验收独立推进。先 Claude，再同端点 ChatGPT。仅使用隔离的合成数据账号，每个核心问题独立三次。Render 单列时间与费用。14 天与 30 天观察从可用实例开始。尚无实测的平台保持待验证，不据此阻塞已独立通过验收的本地能力。
+4. 真实 App 验收独立推进。先 Claude，再同端点 ChatGPT。仅使用隔离的合成数据账号，每个核心问题独立三次。后续免费远程验证见 [Workers 记录](workers.md)。14 天与 30 天观察从可用实例开始。尚无实测的平台保持待验证，不据此阻塞已独立通过验收的本地能力。

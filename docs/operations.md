@@ -4,6 +4,12 @@
 
 Check Web access, custom MCP availability, plan and admin permissions first. Hosting, domain, disk and App fees may apply. The host holds Web credentials, contacts flomo and sends results to the App. Use a synthetic-only account for testing. Read-only access covers the whole account.
 
+## Cloudflare Workers Free
+
+没有服务器且需要远程连接时，先看[免费额度、账号条件和浏览器接入步骤](workers.md)。只读，默认仅启用 Claude，可选启用 ChatGPT。公网 SDK 首读、重新部署后刷新与重读、撤销均通过。休眠后刷新和 Claude Free 十分钟接入待验。
+
+For remote access without a server, see [free quotas, prerequisites and browser setup](workers.md#english). The read-only Worker enables Claude by default and optionally accepts ChatGPT. Public SDK reads, refresh and reread after redeployment, and revocation passed. Refresh after cloud eviction and the ten-minute Claude Free setup target remain unverified.
+
 ## Docker
 
 在 deploy/docker 下用 Bash 安全输入凭据。已有 .env 不会被覆盖。按 [代理示例](remote.md) 配置 HTTPS，保留网关域名限制。用私密编辑器从 .env 取连接密码。
@@ -22,13 +28,11 @@ node ../../scripts/setup-remote.mjs --check
 
 Paste the printed endpoint in the App, authorize and read one known fixture with list_notes. Check create_note is absent. The check covers non-root volume permissions, health and HTTPS authentication only. Recreate after editing credentials. Rotate OAUTH_CLIENT_SECRET to revoke all logins. Rebuild from a reviewed revision with the same volume to upgrade. Use docker compose down to uninstall. Remove state and .env only when discarding logins.
 
-## Render Blueprint
+## Render Blueprint（既有付费部署 / Existing paid deployments）
 
-使用含 render.yaml 的分支，在 Render 新建 Blueprint。先看[实时价格](https://render.com/pricing)，Starter 实例和 1 GB 持久盘均付费。此路径没有 Docker 网关的出站域名限制。只输入 FLOMO_AUTHORIZATION 和至少 12 字符的 OAUTH_APPROVAL_PASSWORD。部署后从启动日志复制以 /mcp 结尾的地址，按上文读取测试笔记。Environment 页面可换凭据或轮换密钥，Manual Deploy 升级。卸载时删除服务和盘并确认停费。
+旧模板使用收费实例和 1 GB 持久盘，不列入免费方案。已有实例可在 Environment 更新凭据或轮换密钥，用 Manual Deploy 升级。卸载时删除服务和盘并确认停费。公网接入未验证。
 
-Select New Blueprint with the revision containing render.yaml. Check the [current price](https://render.com/pricing) for paid Starter compute plus 1 GB of storage. Render lacks the Docker egress allowlist. Enter only FLOMO_AUTHORIZATION and OAUTH_APPROVAL_PASSWORD (12+ characters). Copy the /mcp URL from startup logs and perform the fixture read above. Rotate credentials or secrets in Environment. Upgrade via Manual Deploy. Delete the service and disk and check billing to uninstall.
-
-2026-12-26 · 待验证 / Pending live validation. Record time to acquire credentials separately. Start the ten-minute target at Blueprint creation with credentials ready and stop when the App shows the expected memo. No cloud account, device, plan or elapsed time verified.
+The legacy template requires paid compute and a 1 GB disk. For existing deployments, update credentials or rotate secrets in Environment and upgrade via Manual Deploy. Delete the service and disk and check billing to uninstall. Public access remains unverified.
 
 ## Claude
 
@@ -36,15 +40,21 @@ Select New Blueprint with the revision containing render.yaml. Check the [curren
 
 Check the exact callback above. A client can post its token and client authentication to /revoke to end that sign-in. Preserve state, origin and secret across rebuilds. OAuth refresh cannot renew an expired Web session. Replace the Web credentials on AUTH_EXPIRED.
 
-2026-12-26 · Loopback SDK with synthetic data only. 公网 HTTPS、Claude 真机、套餐和耗时待验证 / Public HTTPS, device, plan and timing pending. Verify discovery, fixture read, refresh across restart, revocation and reconnection separately.
+2026-12-27 · 公网测试使用 SDK 模拟 Claude 回调。仍需在 Claude 内完成授权、工具发现、首读、刷新、撤销和重连，并记录设备、套餐与耗时。
+
+The public SDK test used the Claude callback. Verify authorization, tool discovery, first read, refresh, revocation and reconnection in Claude. Record device, plan and elapsed time.
 
 ## ChatGPT (experimental)
 
-仅在 App 允许自定义 MCP 并使用下列精确回调时，设置 OAUTH_CHATGPT=true 和连接密码，重启后在同一地址分别授权。动态注册将每个客户端绑定到一个回调。撤销单次登录不会撤销其他登录。两个 App 仍共享笔记范围。停用时先撤销，再关闭开关。
+启用后，授权服务器按 [RFC 9207](https://developers.openai.com/apps-sdk/build/auth/) 在成功和错误回调中返回与发现文档一致的 `iss`。旧的 Docker/Node.js 实例需先更新并重建至支持 RFC 9207 的版本，再启用 `OAUTH_CHATGPT=true` 并确认 `/.well-known/oauth-authorization-server` 返回 `authorization_response_iss_parameter_supported: true`。新建插件使用固定回调。若显示带有独立 ID 的回调，先核对线上发现文档，再重新创建插件。不要放宽回调白名单。
 
-Enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offering custom MCP with the exact callback https://chatgpt.com/connector_platform_oauth_redirect . Restart and authorize each App separately on the same endpoint. Revoking one grant leaves other logins active. Both see the same notes. Revoke before disabling.
+With ChatGPT enabled, successful and error redirects include the exact advertised issuer as `iss`. Update and rebuild existing Docker/Node.js instances to a revision with RFC 9207 support before enabling `OAUTH_CHATGPT=true` and verifying `authorization_response_iss_parameter_supported: true` at `/.well-known/oauth-authorization-server`. If a new plugin shows a callback-specific ID, verify live issuer metadata before recreating the plugin. Keep the exact callback allowlist.
 
-2026-12-26 · 仅验证模拟客户端，真实 App 的注册方式、回调、套餐、设备、耗时和重连待验证。SDK clients only. Live registration, callback, plan, device, timing and reconnection remain unverified. Check account fees and data flow above before connecting.
+以下设置适用于 Node.js、Docker 和 [Workers](workers.md#可选接入-chatgpt) 部署。仅在 App 允许自定义 MCP 并使用下列精确回调时，设置 OAUTH_CHATGPT=true 和连接密码，重启后在同一地址分别授权。动态注册将每个客户端绑定到一个回调。撤销单次登录不会撤销其他登录。两个 App 仍共享笔记范围。停用时先撤销，再关闭开关。
+
+For Node.js, Docker and [Workers](workers.md#optional-chatgpt-access) deployments, enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offering custom MCP with the exact callback https://chatgpt.com/connector_platform_oauth_redirect . Restart and authorize each App separately on the same endpoint. Revoking one grant leaves other logins active. Both see the same notes. Revoke before disabling.
+
+2026-12-27 · Node.js、本地 workerd 和 [Workers Free 公网](workers.md) 已通过双端 SDK 验收。ChatGPT 网页版已通过注册、授权和首读，真实客户端刷新、撤销和重连待验。Dual-client SDK checks passed locally and on Workers Free. ChatGPT Web registration, authorization and first read passed. In-app refresh, revocation and reconnection remain unverified. Check account fees and data flow above before connecting.
 
 ## 容器验收 / Container evidence
 

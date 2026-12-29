@@ -8,6 +8,8 @@ on:
     paths:
       - package.json
       - package-lock.json
+      - tests/worker/package.json
+      - tests/worker/package-lock.json
       - .npmrc
       - .github/workflows/audit.yml
   push:
@@ -16,6 +18,8 @@ on:
     paths:
       - package.json
       - package-lock.json
+      - tests/worker/package.json
+      - tests/worker/package-lock.json
       - .npmrc
       - .github/workflows/audit.yml
   schedule:
@@ -50,3 +54,6 @@ jobs:
       - name: Audit all dependencies even if the runtime audit failed
         if: ${{ !cancelled() && steps.runtime.outcome != 'skipped' }}
         run: npm run audit:all
+      - name: Audit isolated Worker test dependencies
+        if: ${{ !cancelled() && steps.runtime.outcome != 'skipped' }}
+        run: npm audit --prefix tests/worker --audit-level=moderate

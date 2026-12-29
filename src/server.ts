@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import type { EnvConfig } from "./config/env.js";
 import { FlomoHttpClient } from "./clients/http.js";
 import { BearerFlomoReadClient } from "./clients/flomoReadClient.js";
@@ -31,8 +32,13 @@ export function createFlomoClients(config: EnvConfig): FlomoClients {
  * Creates an MCP server with all flomo tools. Pass the same `clients` to several servers to let
  * them share one Session Sync Cache, for example one server per HTTP session.
  */
-export function createFlomoMcpServer(config: EnvConfig, clients: FlomoClients = createFlomoClients(config)): McpServer {
+export function createFlomoMcpServer(
+  config: EnvConfig,
+  clients: FlomoClients = createFlomoClients(config),
+  display?: Pick<Implementation, "title" | "icons">,
+): McpServer {
   const server = new McpServer({
+    ...display,
     name: packageInfo.name,
     version: packageInfo.version,
   });
@@ -76,7 +82,7 @@ export function createFlomoMcpServer(config: EnvConfig, clients: FlomoClients = 
       });
     },
   );
-  registerSyncNotesTool(server, readClient);
+  registerSyncNotesTool(server, readClient, config.syncPageLimit);
   registerRandomNoteTool(server, readClient);
   registerSearchNotesTool(server, readClient);
   registerListTagsTool(server, readClient);

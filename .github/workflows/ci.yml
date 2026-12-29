@@ -45,6 +45,11 @@ jobs:
         run: npm run verify
         env:
           TZ: UTC
+      - name: Exercise the Worker locally with synthetic data
+        if: matrix.node-version == '24.x'
+        run: |
+          npm ci --prefix tests/worker --ignore-scripts --no-audit --no-fund
+          npm run smoke:worker
       - name: Test with a non-UTC host timezone
         if: matrix.node-version == '24.x' || matrix.node-version == '26.x'
         run: npm test

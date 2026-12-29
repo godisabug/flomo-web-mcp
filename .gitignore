@@ -11,3 +11,7 @@ pnpm-debug.log*
 yarn-debug.log*
 *.tgz
 .DS_Store
+
+.wrangler/
+.dev.vars*
+!.dev.vars.example

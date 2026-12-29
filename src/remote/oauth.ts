@@ -5,7 +5,8 @@ import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, Inval
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { GrantStore } from "./grants.js";
+import { connectorTitle, iconPath } from "./identity.js";
+import { GrantStore, type GrantStorage } from "./grants.js";
 
 /** The one redirect URI that claude.ai, Claude Desktop, Claude mobile and Claude Duet use. */
 export const CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
@@ -41,7 +42,7 @@ export interface OAuthProviderOptions {
    */
   resource: URL;
   /** Where to keep sign-in records across restarts (see GrantStore). */
-  stateFile?: string;
+  grantStorage?: string | GrantStorage;
   /**
    * Turns on dynamic client registration, for Claude apps whose "Add custom connector" dialog
    * has no client ID field. Registered clients are public (PKCE only), so every sign-in through
@@ -110,12 +111,12 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
   /** Times of recent wrong passwords, per client IP, oldest IP first. */
   private readonly failedApprovals = new Map<string, number[]>();
 
-  constructor({ chatGPT = false, clientId, clientSecret, resource, stateFile, approvalPassword, now = Date.now }: OAuthProviderOptions) {
+  constructor({ chatGPT = false, clientId, clientSecret, resource, grantStorage, approvalPassword, now = Date.now }: OAuthProviderOptions) {
     this.chatGPT = chatGPT;
     this.clientId = clientId;
     this.audience = resource.href;
     this.now = now;
-    this.grants = new GrantStore(now, stateFile);
+    this.grants = new GrantStore(now, grantStorage);
     // The label comes from the project this server started in. Keep it, or every token and
     // registered client issued by an existing deployment stops working.
     this.signingKey = createHash("sha256").update(`flomo-connector token key\0${clientSecret}`).digest();
@@ -293,7 +294,7 @@ export class SingleClientOAuthProvider implements OAuthServerProvider {
     const fields: Record<string, unknown> = { ...(req.method === "POST" ? req.body : req.query), redirect_uri: redirectUri };
     res.set({
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai https://chatgpt.com; frame-ancestors 'none'",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai https://chatgpt.com; frame-ancestors 'none'",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
     });
@@ -481,6 +482,7 @@ function safeEqual(a: string, b: string): boolean {
 const AUTHORIZATION_FIELDS = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "scope", "state", "resource"];
 
 function approvalPage(fields: Record<string, unknown>, error?: string): string {
+  const clientName = fields.redirect_uri === CHATGPT_CALLBACK ? "ChatGPT" : "Claude";
   const hidden = AUTHORIZATION_FIELDS.filter((name) => typeof fields[name] === "string")
     .map((name) => `<input type="hidden" name="${name}" value="${escapeHtml(fields[name] as string)}">`)
     .join("\n      ");
@@ -489,20 +491,23 @@ function approvalPage(fields: Record<string, unknown>, error?: string): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>授权 ${fields.redirect_uri === CHATGPT_CALLBACK ? "ChatGPT" : "Claude"} 访问 flomo</title>
+  <link rel="icon" href="${iconPath}">
+  <title>${connectorTitle} · 授权 ${clientName} 访问 flomo</title>
   <style>
     body { font: 16px/1.5 -apple-system, system-ui, sans-serif; margin: 0; padding: 24px; color: #222; }
     main { max-width: 360px; margin: 10vh auto; }
     input[type=password], button { box-sizing: border-box; width: 100%; font: inherit; padding: 10px 12px; margin-top: 8px; }
     button { background: #222; color: #fff; border: 0; border-radius: 6px; }
     .error { color: #b00020; }
-    .hint { color: #666; font-size: 14px; }
+    .hint { color: #666; font-size: 14px; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
   <main>
-    <h1>授权 ${fields.redirect_uri === CHATGPT_CALLBACK ? "ChatGPT" : "Claude"} 访问 flomo</h1>
+    <strong><img width="32" height="32" style="vertical-align:middle" src="${iconPath}" alt=""> ${connectorTitle}</strong>
+    <h1>授权 ${clientName} 访问 flomo</h1>
     <p class="hint">请确认这是你发起的连接。只有知道连接密码的人才能完成授权。</p>
+    <p class="hint">授权后将返回<br><code>${escapeHtml(String(fields.redirect_uri))}</code></p>
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     <form method="post" action="/authorize">
       ${hidden}

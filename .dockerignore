@@ -8,3 +8,6 @@ coverage
 tests
 docs
 deploy
+
+.dev.vars*
+.wrangler

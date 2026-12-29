@@ -19,6 +19,7 @@ import type { Response as ExpressResponse } from "express";
 
 const CLIENT_ID = "test-client";
 const CLIENT_SECRET = "s".repeat(40);
+const CHATGPT_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect";
 const APPROVAL_PASSWORD = "correct horse battery";
 
 const flomo: EnvConfig = {
@@ -80,6 +81,21 @@ describe("discovery", () => {
     expect(as.registration_endpoint).toBeUndefined();
   });
 
+  it("serves the public connector icon and identifies the OAuth resource", async () => {
+    const resource = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+    expect(resource).toMatchObject({ resource_name: "flomo" });
+    for (const path of ["/icon.png", "/favicon.ico"]) {
+      const response = await fetch(base + path);
+      expect(response.headers.get("content-type")).toContain("image/png");
+      const png = Buffer.from(await response.arrayBuffer());
+      expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128]);
+    }
+    const icon = await fetch(`${base}/icon.svg`);
+    expect(icon.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await icon.text()).toMatch(/^<svg /);
+  });
+
   it("answers the health check without a token", async () => {
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
   });
@@ -97,6 +113,14 @@ describe("OAuth flow", () => {
     });
     try {
       await client.connect(transport);
+      expect(client.getServerVersion()).toMatchObject({
+        name: "flomo-web-mcp",
+        title: "flomo",
+        icons: [
+          { src: "http://localhost/icon.png", mimeType: "image/png", sizes: ["128x128"] },
+          { src: "http://localhost/icon.svg", mimeType: "image/svg+xml" },
+        ],
+      });
       const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
       expect(names).toEqual(["create_note", "get_note", "get_sync_status", "list_notes", "list_tags", "ping", "random_note", "search_notes", "sync_notes"]);
       const ping = await client.callTool({ name: "ping", arguments: {} });
@@ -459,6 +483,7 @@ describe("dynamic client registration", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     const html = await page.text();
+    expect(html).toContain(`<code>${CLAUDE_REDIRECT_URI}</code>`);
     expect(html).toContain('name="password"');
     expect(html).toContain(`value="${challenge}"`);
 
@@ -574,22 +599,26 @@ describe("config", () => {
 });
 
 async function register(callback = CLAUDE_REDIRECT_URI): Promise<{ client_id: string; client_secret?: string; token_endpoint_auth_method: string; redirect_uris: string[] }> {
-  const res = await fetch(`${base}/register`, {
+  const res = await requestRegistration([callback]);
+  expect(res.status).toBe(201);
+  return (await res.json()) as Awaited<ReturnType<typeof register>>;
+}
+
+function requestRegistration(redirect_uris: string[]) {
+  return fetch(`${base}/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_name: "Claude",
-      redirect_uris: [callback],
+      redirect_uris,
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "client_secret_post",
     }),
   });
-  expect(res.status).toBe(201);
-  return (await res.json()) as Awaited<ReturnType<typeof register>>;
 }
 
-function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}, callback = CLAUDE_REDIRECT_URI): Promise<Response> {
+function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}, callback = CLAUDE_REDIRECT_URI, resource = "http://localhost/mcp"): Promise<Response> {
   return fetch(`${base}/authorize`, {
     method: "POST",
     redirect: "manual",
@@ -602,7 +631,7 @@ function approve(clientId: string, challenge: string, password: string, headers:
       code_challenge_method: "S256",
       state: "state-123",
       scope: "flomo",
-      resource: "http://localhost/mcp",
+      resource,
       password,
     }),
   });
@@ -746,7 +775,7 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
 });
 
 it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async ({ onTestFinished }) => {
-  const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const callback = CHATGPT_CALLBACK;
   const dir = mkdtempSync(join(tmpdir(), "chat-test-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const env = {
@@ -762,13 +791,27 @@ it("isolates ChatGPT registration, code exchange, refresh and revocation from Cl
   );
   await restartReadOnly(env);
   const claude = await register();
+  for (const callbacks of [[callback, CLAUDE_REDIRECT_URI], [callback + "/"], [callback + "?extra=1"]]) {
+    expect((await requestRegistration(callbacks)).status).toBe(400);
+  }
+  const metadata = await (await fetch(base + "/.well-known/oauth-authorization-server")).json();
+  expect(metadata).toMatchObject({ issuer: "http://localhost/", authorization_response_iss_parameter_supported: true });
+  const resource = await (await fetch(base + "/.well-known/oauth-protected-resource/mcp")).json();
+  expect(resource).toMatchObject({ authorization_servers: ["http://localhost/"] });
   const chat = await register(callback);
   const { challenge, verifier } = pkce();
   const implicit = new URL(authorizeUrl({ client_id: chat.client_id, code_challenge: challenge }));
   implicit.searchParams.delete("redirect_uri");
-  expect(await (await fetch(implicit)).text()).toContain("授权 ChatGPT");
+  const page = await (await fetch(implicit)).text();
+  expect(page).toContain("授权 ChatGPT");
+  expect(page).toContain(`<code>${callback}</code>`);
   expect((await approve(chat.client_id, challenge, APPROVAL_PASSWORD)).status).toBe(400);
+  const invalid = await approve(chat.client_id, challenge, APPROVAL_PASSWORD, {}, callback, "https://other.example/mcp");
+  const error = new URL(invalid.headers.get("location")!).searchParams;
+  expect(error.get("error")).toBe("invalid_target");
+  expect(error.get("iss")).toBe("http://localhost/");
   const response = await approve(chat.client_id, challenge, APPROVAL_PASSWORD, {}, callback);
+  expect(new URL(response.headers.get("location")!).searchParams.get("iss")).toBe("http://localhost/");
   expect(response.status).toBe(302);
   const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
   const post = (path: string, client_id: string, args: Record<string, string>) =>
@@ -1159,55 +1202,9 @@ it("restores both registered apps and keeps the other app reading after either r
   });
   await restartReadOnly(env);
 
-  async function connectApp(redirect_uri: string) {
-    const { client_id } = await register(redirect_uri);
-    const post = (path: string, params: Record<string, string>) =>
-      fetch(base + path, { method: "POST", body: new URLSearchParams({ client_id, ...params }) });
-    const exchange = async (params: Record<string, string>) => {
-      const response = await post("/token", params);
-      expect(response.status).toBe(200);
-      return await response.json() as { access_token: string; refresh_token: string };
-    };
-    const login = async () => {
-      const { challenge, verifier } = pkce();
-      const response = await approve(client_id, challenge, APPROVAL_PASSWORD, {}, redirect_uri);
-      expect(response.status).toBe(302);
-      const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
-      return exchange({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri });
-    };
-    let tokens = await login();
-    return {
-      async read() {
-        const client = await remoteClient(tokens.access_token);
-        try {
-          const names = (await client.listTools()).tools.map(t => t.name);
-          expect(names).toHaveLength(8);
-          expect(names).not.toContain("create_note");
-          const result = await tool(client, "list_notes", { scope: "all_synced_notes", projection: "metadata" });
-          expect(result.items.map((m: { slug: string }) => m.slug)).toEqual(["shared-fixture"]);
-        } finally {
-          await client.close();
-        }
-      },
-      async renew() {
-        tokens = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
-      },
-      async revoke() {
-        expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
-      },
-      async verifyRevoked() {
-        expect((await callMcp(tokens.access_token)).status).toBe(401);
-        expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
-      },
-      async reconnect() {
-        tokens = await login();
-      },
-    };
-  }
-
   const claude = await connectApp(CLAUDE_REDIRECT_URI);
   await claude.read();
-  const chat = await connectApp("https://chatgpt.com/connector_platform_oauth_redirect");
+  const chat = await connectApp(CHATGPT_CALLBACK);
   await chat.read();
   await restartReadOnly(env);
   for (const app of [claude, chat]) {
@@ -1216,10 +1213,10 @@ it("restores both registered apps and keeps the other app reading after either r
   }
   for (const [removed, retained] of [[claude, chat], [chat, claude]]) {
     await removed.revoke();
-    await removed.verifyRevoked();
+    await removed.verifyDenied();
     await retained.read();
     await restartReadOnly(env);
-    await removed.verifyRevoked();
+    await removed.verifyDenied();
     await retained.read();
     await retained.renew();
     await retained.read();
@@ -1228,3 +1225,192 @@ it("restores both registered apps and keeps the other app reading after either r
   }
   expect(writes).toBe(0);
 });
+
+async function connectApp(redirect_uri: string, resource = "http://localhost/mcp") {
+  const { client_id } = await register(redirect_uri);
+  const post = (path: string, params: Record<string, string>) =>
+    fetch(base + path, { method: "POST", body: new URLSearchParams({ client_id, ...params }) });
+  const exchange = async (params: Record<string, string>) => {
+    const response = await post("/token", params);
+    expect(response.status).toBe(200);
+    return await response.json() as { access_token: string; refresh_token: string };
+  };
+  const login = async () => {
+    const { challenge, verifier } = pkce();
+    const response = await approve(client_id, challenge, APPROVAL_PASSWORD, {}, redirect_uri, resource);
+    expect(response.status).toBe(302);
+    const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+    return exchange({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri });
+  };
+  let tokens = await login();
+  return {
+    open: () => remoteClient(tokens.access_token),
+    async read(args: Record<string, unknown> = { scope: "all_synced_notes", projection: "metadata" }) {
+      const client = await remoteClient(tokens.access_token);
+      try {
+        const names = (await client.listTools()).tools.map(t => t.name);
+        expect(names).toHaveLength(8);
+        expect(names).not.toContain("create_note");
+        const result = await tool(client, "list_notes", args);
+        expect(result.items.map((m: { slug: string }) => m.slug)).toEqual(["shared-fixture"]);
+      } finally {
+        await client.close();
+      }
+    },
+    async renew() {
+      tokens = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+    },
+    async revoke() {
+      expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
+    },
+    async verifyDenied() {
+      expect((await callMcp(tokens.access_token)).status).toBe(401);
+      expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
+    },
+    async reconnect() {
+      tokens = await login();
+    },
+  };
+}
+
+it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores rotated and revoked grants after eviction", async ({ onTestFinished }) => {
+  const path = "../worker/runtime.mjs";
+  const { startWorker } = await import(path);
+  const dir = mkdtempSync(join(tmpdir(), "worker-"));
+  const stats = { unexpected: 0, recent: 0, pages: 0, redirect: false };
+  let worker = startWorker(dir, stats, null);
+  onTestFinished(async () => {
+    await worker.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function restart(chatGPT = false) {
+    await worker.dispose();
+    worker = startWorker(dir, stats, APPROVAL_PASSWORD, chatGPT);
+  }
+  base = "https://fixture.example.workers.dev";
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => worker.dispatchFetch(String(url), init));
+  expect((await fetch(base + "/mcp", { method: "POST" })).status).toBe(503);
+  await restart();
+  const endpoint = await (await fetch(base + "/")).text();
+  expect(endpoint).toBe(base + "/mcp");
+  const app = await connectApp(CLAUDE_REDIRECT_URI, endpoint);
+  const client = await app.open();
+  try {
+    expect((await client.listTools()).tools.map(t => t.name)).not.toContain("create_note");
+    expect((await client.callTool({ name: "create_note", arguments: { content: "fixture" } })).isError).toBe(true);
+    const recent = await tool(client, "list_notes", { limit: 1 });
+    expect(recent.items[0].slug).toBe("shared-fixture");
+    expect(stats).toMatchObject({ recent: 1, pages: 0, unexpected: 0 });
+    // Small manual steps, an oversized request, then the Worker default.
+    for (const [total, maxPages] of [[200, 1], [2000, 9], [4000, 100], [6000], [8000], [10000]]) {
+      const sync = await tool(client, "sync_notes", { maxPages });
+      expect(sync.totalCached).toBe(total);
+      expect(sync.complete).toBe(false);
+    }
+    expect((await tool(client, "sync_notes")).complete).toBe(true);
+    expect(stats.pages).toBe(51);
+  } finally {
+    await client.close();
+  }
+  await restart();
+  await app.renew();
+  await restart();
+  await app.renew();
+  const restored = await app.open();
+  try {
+    expect(await tool(restored, "get_sync_status")).toMatchObject({ synced: false, totalCached: 0 });
+    expect((await tool(restored, "list_notes", { limit: 1 })).items[0].slug).toBe("shared-fixture");
+  } finally {
+    await restored.close();
+  }
+  stats.redirect = true;
+  await restart();
+  const redirect = await app.open();
+  try {
+    expect((await redirect.callTool({ name: "list_notes", arguments: {} })).isError).toBe(true);
+  } finally {
+    await redirect.close();
+  }
+  await app.revoke();
+  await restart();
+  await app.verifyDenied();
+  expect(stats.unexpected).toBe(0);
+  await app.reconnect();
+  stats.redirect = false;
+  expect((await requestRegistration([CHATGPT_CALLBACK])).status).toBe(400);
+  await restart(true);
+  const chat = await connectApp(CHATGPT_CALLBACK, endpoint);
+  await chat.read({ limit: 1 });
+  await restart(true);
+  for (const client of [app, chat]) {
+    await client.renew();
+    await client.read({ limit: 1 });
+  }
+  for (const [removed, retained] of [[chat, app], [app, chat]]) {
+    await removed.revoke();
+    await restart(true);
+    await removed.verifyDenied();
+    await retained.renew();
+    await retained.read({ limit: 1 });
+    await removed.reconnect();
+    await removed.read({ limit: 1 });
+  }
+  await restart();
+  await chat.verifyDenied();
+  await app.renew();
+  await app.read({ limit: 1 });
+  await restart(true);
+  await chat.renew();
+  await chat.read({ limit: 1 });
+  await worker.dispose();
+  worker = startWorker(dir, stats, "replacement synthetic password", true);
+  await app.verifyDenied();
+  await chat.verifyDenied();
+  expect(stats.unexpected).toBe(0);
+}, 30000);
+
+it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("pins PUBLIC_URL before initializing a fresh workerd Durable Object", async ({ onTestFinished }) => {
+  const path = "../worker/runtime.mjs";
+  const { startWorker } = await import(path);
+  const dir = mkdtempSync(join(tmpdir(), "worker-origin-"));
+  const stats = { unexpected: 0, recent: 0, pages: 0, redirect: false };
+  const canonical = "https://flomo.example.com";
+  const secondary = "https://fixture.example.workers.dev";
+  let worker: ReturnType<typeof startWorker> | undefined;
+  onTestFinished(async () => {
+    await worker?.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function restart(publicUrl?: string) {
+    await worker?.dispose();
+    worker = startWorker(dir, stats, APPROVAL_PASSWORD, false, publicUrl);
+  }
+  base = canonical;
+  vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => worker!.dispatchFetch(String(url), init));
+
+  for (const invalid of [
+    "http://flomo.example.com",
+    "https://user:pass@flomo.example.com",
+    "https://flomo.example.com/mcp",
+    "https://flomo.example.com/?a=1",
+    "https://flomo.example.com/#frag",
+    "not-a-url",
+  ]) {
+    await restart(invalid);
+    const res = await fetch(canonical + "/");
+    expect(res.status, invalid).toBe(503);
+  }
+
+  await restart(canonical);
+  expect((await fetch(secondary + "/")).status).toBe(403);
+  expect((await fetch(secondary + "/mcp", { method: "POST" })).status).toBe(403);
+  expect(await (await fetch(canonical + "/")).text()).toBe(canonical + "/mcp");
+  const app = await connectApp(CLAUDE_REDIRECT_URI, canonical + "/mcp");
+  await app.read({ limit: 1 });
+
+  await restart(canonical);
+  expect((await fetch(secondary + "/mcp", { method: "POST" })).status).toBe(403);
+  await app.renew();
+  await app.read({ limit: 1 });
+  expect(stats.unexpected).toBe(0);
+}, 30000);

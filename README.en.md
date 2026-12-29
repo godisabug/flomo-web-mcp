@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) clients read and write your flomo memos: list, search, get, count tags, randomly roam, and create memos. It is a local stdio MCP server that uses your own flomo Web session.
+Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) clients read and write your flomo memos: list, search, get, count tags, randomly roam, and create memos. Run it locally or deploy a personal remote connector.
 
 <!-- shared: kept identical in flomo-web-cli and flomo-web-mcp; update both -->
 
@@ -12,18 +12,26 @@ Let Claude and other [Model Context Protocol](https://modelcontextprotocol.io) c
 
 Set `FLOMO_READ_ONLY=true` to hide and deny creation on this instance. Set `false` to enable it. Existing setups without the flag retain writes. Library hosts can set the boolean `readOnly`.
 
-If you have flomo PRO or MAX and want a hosted connection, try the [official MCP service](https://help.flomoapp.com/advance/mcp/index.html). This independent project supports local stdio, library integration, and self-hosting. See the [comparison](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md) (in Chinese).
+This project uses your Web session without an official MCP subscription. See the [comparison](https://github.com/godisabug/flomo-web-mcp/blob/main/docs/official-mcp-comparison.md) (in Chinese).
+
+## Connecting without a new subscription
+
+| Situation | Option | Requirements |
+| --- | --- | --- |
+| Desktop client can launch commands | [Local stdio](#quick-start) | No hosting. Web credentials stay on your computer |
+| Remote access without a server | [Cloudflare Workers Free](docs/workers.md#english) | Experimental, read-only within free quotas. Public SDK reads and refresh after redeployment passed. Claude testing is pending |
+| Existing HTTPS server | [Self-hosted Docker](docs/operations.md#docker) | No extra cost with spare capacity. Maintain the gateway and state volume |
 
 ## Quick Start
 
-**The npm release 0.2.3 ignores the read-only flag and can write notes.** Until a compatible release is available, use this source build. Verify tool discovery before providing credentials. Read-only access still covers the entire account. If verification fails, stop before supplying real credentials.
+**The npm release 0.2.3 ignores the read-only flag and can write notes.** For read-only access use `flomo-web-mcp@0.3.0` with `FLOMO_READ_ONLY=true`. The steps below build and verify the corresponding release commit. Verify tool discovery before providing credentials. Read-only access still covers the entire account. If verification fails, stop before supplying real credentials.
 
 1. Run these commands in a fresh directory.
 
    ```bash
    git clone https://github.com/godisabug/flomo-web-mcp.git
    cd flomo-web-mcp
-   git switch --detach edeed4e8e8f3834acd388c0a248f858020195bcc
+   git switch --detach 7fa520f777fb6212526565214d93c4fdb13ae737
    npm ci
    npm run build
    npm run smoke:stdio -- --read-only
