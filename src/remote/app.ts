@@ -1,9 +1,11 @@
 import { BlockList } from "node:net";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { metadataHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/metadata.js";
+import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createFlomoClients, createFlomoMcpServer, type EnvConfig, type FlomoClients } from "../lib.js";
+import { connectorTitle, iconPath, connectorIcon, iconPng } from "./identity.js";
 import type { GrantStorage } from "./grants.js";
 import type { ConnectorConfig } from "./config.js";
 import { FLOMO_SCOPE, SingleClientOAuthProvider } from "./oauth.js";
@@ -37,27 +39,62 @@ export function createApp({ connector, flomo, clients, now, grantStorage }: AppO
   app.disable("x-powered-by");
   app.set("trust proxy", trustProxy(connector.trustProxy));
 
+  const display = {
+    title: connectorTitle,
+    icons: [
+      { src: new URL("/icon.png", connector.publicUrl).href, mimeType: "image/png", sizes: ["128x128"] },
+      { src: new URL(iconPath, connector.publicUrl).href, mimeType: "image/svg+xml", sizes: ["any"] },
+    ],
+  };
+  app.get(["/icon.png", "/favicon.ico"], (_req, res) => {
+    res.set("Cache-Control", "public, max-age=86400").type("image/png").send(iconPng);
+  });
+  app.get(iconPath, (_req, res) => {
+    res.set("Cache-Control", "public, max-age=86400").type("image/svg+xml").send(connectorIcon);
+  });
+
   app.get("/healthz", (_req, res) => {
     res.json({ ok: true });
   });
 
   app.use(["/token", "/revoke"], express.urlencoded({ extended: false }), acceptBasicClientAuth);
-  app.use(
-    mcpAuthRouter({
-      provider,
-      issuerUrl: connector.publicUrl,
-      resourceServerUrl: connector.mcpUrl,
-      scopesSupported: [FLOMO_SCOPE],
-      resourceName: "flomo",
-      // The provider assigns signed client IDs itself.
-      clientRegistrationOptions: { clientIdGeneration: false },
-    }),
-  );
+  const options = {
+    provider,
+    issuerUrl: connector.publicUrl,
+    resourceServerUrl: connector.mcpUrl,
+    scopesSupported: [FLOMO_SCOPE],
+    resourceName: connectorTitle,
+    // The provider assigns signed client IDs itself.
+    clientRegistrationOptions: { clientIdGeneration: false },
+  };
+  if (connector.chatGPT) {
+    // ChatGPT requires RFC 9207 for the stable callback. The SDK generates error
+    // redirects itself, so attach iss to both kinds of authorization redirect here.
+    const metadata = { ...createOAuthMetadata(options), authorization_response_iss_parameter_supported: true };
+    app.use("/.well-known/oauth-authorization-server", metadataHandler(metadata));
+    app.use("/authorize", (_req, res, next) => {
+      const location = res.location.bind(res);
+      res.location = (address) => {
+        try {
+          const target = new URL(address);
+          if (target.protocol === "https:" || target.protocol === "http:") {
+            target.searchParams.set("iss", metadata.issuer);
+            return location(target.href);
+          }
+        } catch {
+          // Leave non-absolute redirects (e.g. "back") unchanged.
+        }
+        return location(address);
+      };
+      next();
+    });
+  }
+  app.use(mcpAuthRouter(options));
 
   const auth = requireBearerAuth({ verifier: provider, requiredScopes: [FLOMO_SCOPE], resourceMetadataUrl });
 
   app.post("/mcp", auth, express.json({ limit: "1mb" }), async (req: Request, res: Response) => {
-    const server = createFlomoMcpServer(flomo, flomoClients);
+    const server = createFlomoMcpServer(flomo, flomoClients, display);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       void transport.close();

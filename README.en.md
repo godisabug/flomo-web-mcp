@@ -19,7 +19,7 @@ This project uses your Web session without an official MCP subscription. See the
 | Situation | Option | Requirements |
 | --- | --- | --- |
 | Desktop client can launch commands | [Local stdio](#quick-start) | No hosting. Web credentials stay on your computer |
-| Remote access without a server | [Cloudflare Workers Free](docs/workers.md#english) | Within free quotas. Experimental read-only connector with locally tested refresh after eviction |
+| Remote access without a server | [Cloudflare Workers Free](docs/workers.md#english) | Experimental, read-only within free quotas. Public SDK reads and refresh after redeployment passed. Claude testing is pending |
 | Existing HTTPS server | [Self-hosted Docker](docs/operations.md#docker) | No extra cost with spare capacity. Maintain the gateway and state volume |
 
 ## Quick Start

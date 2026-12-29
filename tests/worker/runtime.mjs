@@ -1,7 +1,7 @@
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { readFileSync } from "node:fs";
 
-export function startWorker(dir, stats, password = "correct horse battery") {
+export function startWorker(dir, stats, password = "correct horse battery", chatGPT = false) {
   const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
   const [binding] = config.durable_objects.bindings;
   return new Miniflare(convertV4MiniflareOptions({
@@ -17,7 +17,11 @@ export function startWorker(dir, stats, password = "correct horse battery") {
       },
     },
     resourcePersistencePath: dir,
-    bindings: password === null ? {} : { FLOMO_AUTHORIZATION: "Bearer synthetic", OAUTH_APPROVAL_PASSWORD: password },
+    bindings: password === null ? {} : {
+      FLOMO_AUTHORIZATION: "Bearer synthetic",
+      OAUTH_APPROVAL_PASSWORD: password,
+      ...(chatGPT ? { OAUTH_CHATGPT: "true" } : {}),
+    },
     outboundService(request) {
       const url = new URL(request.url);
       if (url.origin !== "https://flomoapp.com" || request.method !== "GET") {

@@ -6,7 +6,9 @@ This project follows short Conventional Commit style summaries in Git history.
 
 ## [Unreleased]
 
-- Add an experimental read-only [Workers Free connector](docs/workers.md#english) with SQLite-backed OAuth grants and bounded history sync. Public deployment and Claude timing remain unverified.
+- Advertise the remote connector as flomo with PNG and SVG icons.
+- Allow a separate ChatGPT login on the same read-only Worker with `OAUTH_CHATGPT=true`. Tested with simulated clients in local workerd.
+- Add an experimental read-only [Workers Free connector](docs/workers.md#english) with SQLite-backed OAuth grants and bounded history sync. Verified public SDK reads, token rotation, revocation and refresh after redeployment. Claude Free browser setup remains unverified.
 
 ## 0.3.0
 

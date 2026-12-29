@@ -19,6 +19,7 @@ import type { Response as ExpressResponse } from "express";
 
 const CLIENT_ID = "test-client";
 const CLIENT_SECRET = "s".repeat(40);
+const CHATGPT_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect";
 const APPROVAL_PASSWORD = "correct horse battery";
 
 const flomo: EnvConfig = {
@@ -80,6 +81,21 @@ describe("discovery", () => {
     expect(as.registration_endpoint).toBeUndefined();
   });
 
+  it("serves the public connector icon and identifies the OAuth resource", async () => {
+    const resource = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+    expect(resource).toMatchObject({ resource_name: "flomo" });
+    for (const path of ["/icon.png", "/favicon.ico"]) {
+      const response = await fetch(base + path);
+      expect(response.headers.get("content-type")).toContain("image/png");
+      const png = Buffer.from(await response.arrayBuffer());
+      expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128]);
+    }
+    const icon = await fetch(`${base}/icon.svg`);
+    expect(icon.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await icon.text()).toMatch(/^<svg /);
+  });
+
   it("answers the health check without a token", async () => {
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
   });
@@ -97,6 +113,14 @@ describe("OAuth flow", () => {
     });
     try {
       await client.connect(transport);
+      expect(client.getServerVersion()).toMatchObject({
+        name: "flomo-web-mcp",
+        title: "flomo",
+        icons: [
+          { src: "http://localhost/icon.png", mimeType: "image/png", sizes: ["128x128"] },
+          { src: "http://localhost/icon.svg", mimeType: "image/svg+xml" },
+        ],
+      });
       const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
       expect(names).toEqual(["create_note", "get_note", "get_sync_status", "list_notes", "list_tags", "ping", "random_note", "search_notes", "sync_notes"]);
       const ping = await client.callTool({ name: "ping", arguments: {} });
@@ -459,6 +483,7 @@ describe("dynamic client registration", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     const html = await page.text();
+    expect(html).toContain(`<code>${CLAUDE_REDIRECT_URI}</code>`);
     expect(html).toContain('name="password"');
     expect(html).toContain(`value="${challenge}"`);
 
@@ -574,19 +599,23 @@ describe("config", () => {
 });
 
 async function register(callback = CLAUDE_REDIRECT_URI): Promise<{ client_id: string; client_secret?: string; token_endpoint_auth_method: string; redirect_uris: string[] }> {
-  const res = await fetch(`${base}/register`, {
+  const res = await requestRegistration([callback]);
+  expect(res.status).toBe(201);
+  return (await res.json()) as Awaited<ReturnType<typeof register>>;
+}
+
+function requestRegistration(redirect_uris: string[]) {
+  return fetch(`${base}/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_name: "Claude",
-      redirect_uris: [callback],
+      redirect_uris,
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "client_secret_post",
     }),
   });
-  expect(res.status).toBe(201);
-  return (await res.json()) as Awaited<ReturnType<typeof register>>;
 }
 
 function approve(clientId: string, challenge: string, password: string, headers: Record<string, string> = {}, callback = CLAUDE_REDIRECT_URI, resource = "http://localhost/mcp"): Promise<Response> {
@@ -746,7 +775,7 @@ it("reads a fixture, refreshes after restart and revokes a single Claude grant",
 });
 
 it("isolates ChatGPT registration, code exchange, refresh and revocation from Claude", async ({ onTestFinished }) => {
-  const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const callback = CHATGPT_CALLBACK;
   const dir = mkdtempSync(join(tmpdir(), "chat-test-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const env = {
@@ -762,13 +791,27 @@ it("isolates ChatGPT registration, code exchange, refresh and revocation from Cl
   );
   await restartReadOnly(env);
   const claude = await register();
+  for (const callbacks of [[callback, CLAUDE_REDIRECT_URI], [callback + "/"], [callback + "?extra=1"]]) {
+    expect((await requestRegistration(callbacks)).status).toBe(400);
+  }
+  const metadata = await (await fetch(base + "/.well-known/oauth-authorization-server")).json();
+  expect(metadata).toMatchObject({ issuer: "http://localhost/", authorization_response_iss_parameter_supported: true });
+  const resource = await (await fetch(base + "/.well-known/oauth-protected-resource/mcp")).json();
+  expect(resource).toMatchObject({ authorization_servers: ["http://localhost/"] });
   const chat = await register(callback);
   const { challenge, verifier } = pkce();
   const implicit = new URL(authorizeUrl({ client_id: chat.client_id, code_challenge: challenge }));
   implicit.searchParams.delete("redirect_uri");
-  expect(await (await fetch(implicit)).text()).toContain("授权 ChatGPT");
+  const page = await (await fetch(implicit)).text();
+  expect(page).toContain("授权 ChatGPT");
+  expect(page).toContain(`<code>${callback}</code>`);
   expect((await approve(chat.client_id, challenge, APPROVAL_PASSWORD)).status).toBe(400);
+  const invalid = await approve(chat.client_id, challenge, APPROVAL_PASSWORD, {}, callback, "https://other.example/mcp");
+  const error = new URL(invalid.headers.get("location")!).searchParams;
+  expect(error.get("error")).toBe("invalid_target");
+  expect(error.get("iss")).toBe("http://localhost/");
   const response = await approve(chat.client_id, challenge, APPROVAL_PASSWORD, {}, callback);
+  expect(new URL(response.headers.get("location")!).searchParams.get("iss")).toBe("http://localhost/");
   expect(response.status).toBe(302);
   const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
   const post = (path: string, client_id: string, args: Record<string, string>) =>
@@ -1161,7 +1204,7 @@ it("restores both registered apps and keeps the other app reading after either r
 
   const claude = await connectApp(CLAUDE_REDIRECT_URI);
   await claude.read();
-  const chat = await connectApp("https://chatgpt.com/connector_platform_oauth_redirect");
+  const chat = await connectApp(CHATGPT_CALLBACK);
   await chat.read();
   await restartReadOnly(env);
   for (const app of [claude, chat]) {
@@ -1170,10 +1213,10 @@ it("restores both registered apps and keeps the other app reading after either r
   }
   for (const [removed, retained] of [[claude, chat], [chat, claude]]) {
     await removed.revoke();
-    await removed.verifyRevoked();
+    await removed.verifyDenied();
     await retained.read();
     await restartReadOnly(env);
-    await removed.verifyRevoked();
+    await removed.verifyDenied();
     await retained.read();
     await retained.renew();
     await retained.read();
@@ -1202,13 +1245,13 @@ async function connectApp(redirect_uri: string, resource = "http://localhost/mcp
   let tokens = await login();
   return {
     open: () => remoteClient(tokens.access_token),
-    async read() {
+    async read(args: Record<string, unknown> = { scope: "all_synced_notes", projection: "metadata" }) {
       const client = await remoteClient(tokens.access_token);
       try {
         const names = (await client.listTools()).tools.map(t => t.name);
         expect(names).toHaveLength(8);
         expect(names).not.toContain("create_note");
-        const result = await tool(client, "list_notes", { scope: "all_synced_notes", projection: "metadata" });
+        const result = await tool(client, "list_notes", args);
         expect(result.items.map((m: { slug: string }) => m.slug)).toEqual(["shared-fixture"]);
       } finally {
         await client.close();
@@ -1220,7 +1263,7 @@ async function connectApp(redirect_uri: string, resource = "http://localhost/mcp
     async revoke() {
       expect((await post("/revoke", { token: tokens.refresh_token })).status).toBe(200);
     },
-    async verifyRevoked() {
+    async verifyDenied() {
       expect((await callMcp(tokens.access_token)).status).toBe(401);
       expect((await post("/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
     },
@@ -1240,9 +1283,9 @@ it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores
     await worker.dispose();
     rmSync(dir, { recursive: true, force: true });
   });
-  async function restart() {
+  async function restart(chatGPT = false) {
     await worker.dispose();
-    worker = startWorker(dir, stats);
+    worker = startWorker(dir, stats, APPROVAL_PASSWORD, chatGPT);
   }
   base = "https://fixture.example.workers.dev";
   vi.stubGlobal("fetch", (url: string | URL, init: RequestInit) => worker.dispatchFetch(String(url), init));
@@ -1290,10 +1333,38 @@ it.runIf(process.env.FLOMO_WORKER_SMOKE === "1")("reads via workerd and restores
   }
   await app.revoke();
   await restart();
-  await app.verifyRevoked();
+  await app.verifyDenied();
   expect(stats.unexpected).toBe(0);
   await app.reconnect();
+  stats.redirect = false;
+  expect((await requestRegistration([CHATGPT_CALLBACK])).status).toBe(400);
+  await restart(true);
+  const chat = await connectApp(CHATGPT_CALLBACK, endpoint);
+  await chat.read({ limit: 1 });
+  await restart(true);
+  for (const client of [app, chat]) {
+    await client.renew();
+    await client.read({ limit: 1 });
+  }
+  for (const [removed, retained] of [[chat, app], [app, chat]]) {
+    await removed.revoke();
+    await restart(true);
+    await removed.verifyDenied();
+    await retained.renew();
+    await retained.read({ limit: 1 });
+    await removed.reconnect();
+    await removed.read({ limit: 1 });
+  }
+  await restart();
+  await chat.verifyDenied();
+  await app.renew();
+  await app.read({ limit: 1 });
+  await restart(true);
+  await chat.renew();
+  await chat.read({ limit: 1 });
   await worker.dispose();
-  worker = startWorker(dir, stats, "replacement synthetic password");
-  await app.verifyRevoked();
+  worker = startWorker(dir, stats, "replacement synthetic password", true);
+  await app.verifyDenied();
+  await chat.verifyDenied();
+  expect(stats.unexpected).toBe(0);
 }, 30000);

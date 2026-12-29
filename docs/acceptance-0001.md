@@ -1,6 +1,6 @@
 # 第一阶段验收记录与 0.3.0 发布缺口
 
-最新进展见[0.3.0 候选包验收记录](acceptance-0002.md)。下文保留第一阶段核对时的状态。
+最新进展见[0.3.0 发布与 App 验收记录](acceptance-0002.md)。下文保留第一阶段核对时的状态。
 
 2026-12-27 核对 [#41](https://github.com/godisabug/flomo-web-mcp/issues/41) 下 #42–#57 的公开验收条件。主线为 `edeed4e`，本地整理分支为 `b1302ee`。下表是关闭建议，GitHub 上的 16 项均仍开放。后续任务见[规格 0002](specs/0002-release-and-app-validation.md)及 [#60](https://github.com/godisabug/flomo-web-mcp/issues/60)。
 
@@ -16,7 +16,7 @@
 | #45 自托管 | 待补证 | [配置测试](../tests/deploy.test.ts)和 [Compose CI](https://github.com/godisabug/flomo-web-mcp/actions/runs/52024371940/job/160855817959) 已通过。仍缺更新 Web 凭据、撤销、升级、卸载的连贯演练及脱敏结果。 |
 | #46 Render | 未实测 | [模板](../render.yaml)与[运维指南](operations.md)已列费用和配置。缺少实际部署至首条合成笔记的耗时、账号和设备记录。 |
 | #47 Claude | 未实测 | [SDK 测试](../tests/remote/app.test.ts#L705)覆盖重启后刷新、空缓存和撤销。待用真实 App 完成授权、阅读、刷新、撤销和重连。 |
-| #48 ChatGPT | 未实测 | [独立授权测试](../tests/remote/app.test.ts#L747)覆盖跨客户端拒绝及单端撤销。待同一实例上实测两个 App 的读取、重建恢复和互不影响。 |
+| #48 ChatGPT | 网页版首读通过 | 2026-12-27 · Windows Edge 创建个人插件、OAuth 授权和真实对话首读通过。[Workers Free 验收](workers.md#chatgpt-网页版首读--chatgpt-web)区分网页实测和 SDK 结果。真实 App 刷新、重建恢复、单端撤销和重连待验。 |
 | #49 Workers | 评估通过 | [评估记录](workers.md)区分 Node 基准、本机 workerd 验证和未测的云端配额。暂缓生产支持。 |
 | #50 覆盖范围 | 通过 | [状态和分页测试](../tests/workflow.test.ts#L101)验证本地状态零请求，以及“部分覆盖但匹配已尽”和“完整覆盖仍有余页”。 |
 | #51 按需历史同步 | 通过 | [SDK 用例](../tests/workflow.test.ts#L131)验证近期路径、首次历史查询、过期回退及无快照失败。并发合并和部分续读另有缓存测试。双传输的冷启动回归列入下一阶段。 |

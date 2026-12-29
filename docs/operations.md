@@ -6,9 +6,9 @@ Check Web access, custom MCP availability, plan and admin permissions first. Hos
 
 ## Cloudflare Workers Free
 
-没有服务器且需要远程连接时，先看[免费额度、账号条件和浏览器接入步骤](workers.md)。仅启用 Claude，只读。已在本地 workerd 验证重建后刷新。真实公网和十分钟接入待验。
+没有服务器且需要远程连接时，先看[免费额度、账号条件和浏览器接入步骤](workers.md)。只读，默认仅启用 Claude，可选启用 ChatGPT。公网 SDK 首读、重新部署后刷新与重读、撤销均通过。休眠后刷新和 Claude Free 十分钟接入待验。
 
-For remote access without a server, see [free quotas, prerequisites and browser setup](workers.md#english). Read-only, Claude only. Refresh after eviction has passed locally. Public access and the ten-minute target remain unverified.
+For remote access without a server, see [free quotas, prerequisites and browser setup](workers.md#english). The read-only Worker enables Claude by default and optionally accepts ChatGPT. Public SDK reads, refresh and reread after redeployment, and revocation passed. Refresh after cloud eviction and the ten-minute Claude Free setup target remain unverified.
 
 ## Docker
 
@@ -40,15 +40,21 @@ The legacy template requires paid compute and a 1 GB disk. For existing deployme
 
 Check the exact callback above. A client can post its token and client authentication to /revoke to end that sign-in. Preserve state, origin and secret across rebuilds. OAuth refresh cannot renew an expired Web session. Replace the Web credentials on AUTH_EXPIRED.
 
-2026-12-26 · Loopback SDK with synthetic data only. 公网 HTTPS、Claude 真机、套餐和耗时待验证 / Public HTTPS, device, plan and timing pending. Verify discovery, fixture read, refresh across restart, revocation and reconnection separately.
+2026-12-27 · 公网测试使用 SDK 模拟 Claude 回调。仍需在 Claude 内完成授权、工具发现、首读、刷新、撤销和重连，并记录设备、套餐与耗时。
+
+The public SDK test used the Claude callback. Verify authorization, tool discovery, first read, refresh, revocation and reconnection in Claude. Record device, plan and elapsed time.
 
 ## ChatGPT (experimental)
 
-仅在 App 允许自定义 MCP 并使用下列精确回调时，设置 OAUTH_CHATGPT=true 和连接密码，重启后在同一地址分别授权。动态注册将每个客户端绑定到一个回调。撤销单次登录不会撤销其他登录。两个 App 仍共享笔记范围。停用时先撤销，再关闭开关。
+启用后，授权服务器按 [RFC 9207](https://developers.openai.com/apps-sdk/build/auth/) 在成功和错误回调中返回与发现文档一致的 `iss`。新建插件使用固定回调。若显示带有独立 ID 的回调，先核对线上发现文档，再重新创建插件。不要放宽回调白名单。
 
-Enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offering custom MCP with the exact callback https://chatgpt.com/connector_platform_oauth_redirect . Restart and authorize each App separately on the same endpoint. Revoking one grant leaves other logins active. Both see the same notes. Revoke before disabling.
+With ChatGPT enabled, successful and error redirects include the exact advertised issuer as `iss`. If a new plugin shows a callback-specific ID, verify live issuer metadata before recreating the plugin. Keep the exact callback allowlist.
 
-2026-12-26 · 仅验证模拟客户端，真实 App 的注册方式、回调、套餐、设备、耗时和重连待验证。SDK clients only. Live registration, callback, plan, device, timing and reconnection remain unverified. Check account fees and data flow above before connecting.
+以下设置适用于 Node.js、Docker 和 [Workers](workers.md#可选接入-chatgpt) 部署。仅在 App 允许自定义 MCP 并使用下列精确回调时，设置 OAUTH_CHATGPT=true 和连接密码，重启后在同一地址分别授权。动态注册将每个客户端绑定到一个回调。撤销单次登录不会撤销其他登录。两个 App 仍共享笔记范围。停用时先撤销，再关闭开关。
+
+For Node.js, Docker and [Workers](workers.md#optional-chatgpt-access) deployments, enable OAUTH_CHATGPT=true with OAUTH_APPROVAL_PASSWORD only for an account offering custom MCP with the exact callback https://chatgpt.com/connector_platform_oauth_redirect . Restart and authorize each App separately on the same endpoint. Revoking one grant leaves other logins active. Both see the same notes. Revoke before disabling.
+
+2026-12-27 · Node.js、本地 workerd 和 [Workers Free 公网](workers.md) 已通过双端 SDK 验收。ChatGPT 网页版已通过注册、授权和首读，真实客户端刷新、撤销和重连待验。Dual-client SDK checks passed locally and on Workers Free. ChatGPT Web registration, authorization and first read passed. In-app refresh, revocation and reconnection remain unverified. Check account fees and data flow above before connecting.
 
 ## 容器验收 / Container evidence
 

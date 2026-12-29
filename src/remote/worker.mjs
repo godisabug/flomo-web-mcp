@@ -45,6 +45,7 @@ export class Connector extends DurableObject {
       }
       const connector = loadConnectorConfig({
         PUBLIC_URL: origin,
+        OAUTH_CHATGPT: this.env.OAUTH_CHATGPT,
         OAUTH_CLIENT_ID: "claude",
         OAUTH_CLIENT_SECRET: secret,
         OAUTH_APPROVAL_PASSWORD: password,

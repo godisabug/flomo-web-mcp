@@ -19,7 +19,7 @@
 | 使用场景 | 接入方式 | 条件 |
 | --- | --- | --- |
 | 桌面客户端可运行命令 | [本地 stdio](#快速开始) | 无需托管，凭据留在电脑 |
-| 需要公网地址，没有服务器 | [Cloudflare Workers Free](docs/workers.md) | 免费额度内使用，实验性只读，已在本机验证重建后刷新 |
+| 需要公网地址，没有服务器 | [Cloudflare Workers Free](docs/workers.md) | 免费额度内使用，实验性只读。公网 SDK 读取和重新部署后刷新已通过，Claude 实测待完成 |
 | 已有 HTTPS 服务器 | [Docker 自托管](docs/operations.md#docker) | 有空余资源时可零增量成本，自行维护网关和状态卷 |
 
 ## 快速开始
