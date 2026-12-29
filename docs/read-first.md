@@ -24,9 +24,19 @@ createdFrom / createdTo 与 updatedFrom / updatedTo 使用带时区的 ISO 8601 
 
 Supply ISO 8601 timestamps with Z or an offset and at most three fractional second digits. From is inclusive and To exclusive for creation and update ranges. excludedInvalidTime counts matches skipped for missing or invalid range timestamps. Missing update times are returned as empty strings. Sort by createdAt (default) or updatedAt in desc (default) or asc order, then slug ascending.
 
-列表和搜索传 projection 为 metadata 时只返回 slug、标签、链接和创建及更新时间。用同一 scope 和 slug 调用 get_note 核对原文。full 为默认值。投影不会限制其他调用的权限。
+列表和搜索默认使用 `projection: "auto"`。当前页全文能装进 32 KiB 时返回全文，否则返回预览。预算按 `items` 数组序列化后的 UTF-8 字节计算，不含 MCP 外层。所有模式都可能每页少于 `limit` 条。单条记录本身超过预算时独占一页。每页检查返回的 `projection` 和 `page.hasMore`，续读时保持原查询参数不变。
 
-Use projection metadata on list and search for slug, tags, URL and dates only. Pass the same scope and selected slug to get_note for the source. full remains the default. Projection does not restrict other requests.
+快速浏览本周可用 `list_notes`，按本地时区传入周一零点的 `createdFrom` 和下周一零点的 `createdTo`。预览最多 160 个 Unicode 码点，搜索优先展示命中位置附近的正文，仅标签命中时展示开头。`truncated` 表示省略了部分正文。有附件时预览包含 `fileCount` 并省略附件详情（`files`），可用 `get_note` 或 `projection: "full"` 获取完整附件信息。预览减少模型输入，上游仍读取原文。
+
+完整周报请从第一页使用 `scope: "all_synced_notes"` 和 `projection: "full"`，逐页阅读全文，分批整理再汇总。近期批次可能漏掉本周笔记。检查 `scope.complete`、`excludedInvalidTime` 和刷新状态，明确说明缺失范围。切换投影时从第一页重启。
+
+List and search default to `auto`. Each page returns full records if they fit, otherwise previews. The 32 KiB target counts UTF-8 JSON bytes of the items array before MCP wrapping. All modes can return fewer rows than requested. An oversized individual record gets its own page. Check the returned projection and page.hasMore each time, keeping the original arguments on continuation.
+
+For a weekly overview, use list_notes with local Monday midnight as createdFrom and the following Monday midnight as createdTo. Previews show up to 160 Unicode code points near a text match or from the start for tag-only matches. The truncated flag indicates omitted text. When attachments are present, previews include `fileCount` and omit attachment details (`files`), which can be fetched with `get_note` or `projection: "full"`. Upstream reads still fetch full notes. For comprehensive summaries start with all_synced_notes and full, follow every page and check scope.complete, excludedInvalidTime and refresh status. Restart from page one when changing projection.
+
+列表和搜索传 projection 为 metadata 时只返回 slug、标签、链接和创建及更新时间。用同一 scope 和 slug 调用 get_note 核对原文。投影不会限制其他调用的权限。
+
+Use projection metadata on list and search for slug, tags, URL and dates only. Pass the same scope and selected slug to get_note for the source. Projection does not restrict other requests.
 
 ## 跨年回顾 / Three-year review
 

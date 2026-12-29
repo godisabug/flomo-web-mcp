@@ -8,7 +8,7 @@ export function registerListNotesTool(server: McpServer, readClient: FlomoReadCl
     "list_notes",
     {
       title: "List flomo notes",
-      description: "List recent notes or synced history, newest first.",
+      description: "List notes newest first. For a quick weekly overview use createdFrom/createdTo with local offsets, recent_notes and auto. Recent results may omit notes. For exhaustive requests use all_synced_notes and full. Follow page.nextCursor, check scope.complete, refresh and excludedInvalidTime before claiming coverage.",
       inputSchema: {
         ...queryFields,
       },
